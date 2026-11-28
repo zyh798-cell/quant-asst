@@ -28,6 +28,18 @@ Quant Asst is a multi-agent framework for quantitative strategy research and ris
 
 **Live demo**: <https://zyh798-cell.github.io/quant-asst/> (GitHub Pages serves the static front end; the workbench defaults to an offline mock mode that can be exercised in full. Real mode requires running `server/` locally.)
 
+<div align="center">
+  <img src="assets/docs-preview/demo-hero.gif" alt="Homepage K-line scene with candles growing one by one" width="800">
+  <br>
+  <em>Homepage K-line scene: candles grow one by one from deterministic pseudo-random sample data (fixed seed), with no market API calls.</em>
+</div>
+
+<p align="center">
+  <img src="assets/docs-preview/demo-studio.png" alt="Research workbench offline mock full pipeline in a completed state" width="800">
+  <br>
+  <em>Research workbench in offline mock mode, full pipeline completed: five-stage pipeline, performance metrics and equity curve (front-end sample data).</em>
+</p>
+
 ## Core Capabilities
 
 - **Natural-language strategy parsing**: turns descriptions such as "dual moving average, buy when the 5-day line crosses above the 20-day line" into a structured hypothesis (symbol, period, entry/exit rules, parameters) and then into contract-compliant strategy code.

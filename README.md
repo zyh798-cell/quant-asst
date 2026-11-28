@@ -28,6 +28,18 @@ Quant Asst 是一个基于多 Agent 协作的量化策略研究与风控审计�
 
 **在线演示**：<https://zyh798-cell.github.io/quant-asst/>（GitHub Pages 部署静态前端，工作台默认 mock 离线模式可完整演示；真实模式需本地启动 `server/`）。
 
+<div align="center">
+  <img src="assets/docs-preview/demo-hero.gif" alt="首页 K 线场景逐根生长动画" width="800">
+  <br>
+  <em>首页 K 线场景：蜡烛逐根生长，基于固定随机种子的确定性伪随机样例数据，不请求任何行情接口。</em>
+</div>
+
+<p align="center">
+  <img src="assets/docs-preview/demo-studio.png" alt="研究工作台 mock 离线全流程完成态" width="800">
+  <br>
+  <em>研究工作台 mock 离线全流程完成态：五阶段流水线、绩效指标与净值曲线（纯前端样例数据）。</em>
+</p>
+
 ## 核心能力
 
 - **自然语言策略解析**：把「双均线策略，5 日线上穿 20 日线买入」等描述解析为结构化假设（标的 / 区间 / 开平仓规则 / 参数），再生成符合契约的策略代码。
