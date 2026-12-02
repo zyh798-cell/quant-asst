@@ -7,6 +7,9 @@ import type {
   AuditBrief,
   BacktestResult,
   DebateBrief,
+  DebateGraphData,
+  DebateGraphNode,
+  DebateGraphRisk,
   Decision,
   EquityPoint,
   FinalBrief,
@@ -215,4 +218,60 @@ export function stageData(
   return found && typeof found.data === 'object' && found.data !== null
     ? (found.data as Dict)
     : {}
+}
+
+/** 拓扑图单方的归一：摘要取 stance 原文，verdict 只认 kept/rejected，其余保守落 pending。 */
+function toGraphNode(raw: unknown): DebateGraphNode {
+  const node = dict(raw)
+  const verdict = text(node.verdict)
+  return {
+    summary: text(node.summary),
+    verdict: verdict === 'kept' || verdict === 'rejected' ? verdict : 'pending',
+  }
+}
+
+/** 拓扑图风控归一：severity 只认四档，缺失/白名单外 fail-closed 落 critical。 */
+function toGraphRisk(raw: unknown): DebateGraphRisk {
+  const node = dict(raw)
+  const severity = text(node.severity)
+  const levels: RiskLevel[] = ['low', 'medium', 'high', 'critical']
+  return {
+    severity: levels.includes(severity as RiskLevel) ? (severity as RiskLevel) : 'critical',
+    blocked: typeof node.blocked === 'boolean' ? node.blocked : true,
+  }
+}
+
+/**
+ * 后端拓扑图响应 -> 前端 DebateGraphData（防御式）。
+ * 字段缺失时按 total_rounds 补全静态骨架（每轮四类节点全落 pending/critical），
+ * 保证 Studio 面板拿到合法结构、渲染不白屏。
+ */
+export function toDebateGraph(data: Dict): DebateGraphData {
+  const roundsRaw = array(data.rounds)
+  const metaRaw = dict(data.meta)
+  const totalRounds =
+    typeof metaRaw.total_rounds === 'number' && metaRaw.total_rounds > 0
+      ? Math.floor(metaRaw.total_rounds)
+      : roundsRaw.length || 1
+
+  const rounds: DebateGraphData['rounds'] = []
+  for (let r = 0; r < totalRounds; r += 1) {
+    const raw = dict(roundsRaw[r])
+    rounds.push({
+      round: typeof raw.round === 'number' ? raw.round : r + 1,
+      bull: toGraphNode(raw.bull),
+      bear: toGraphNode(raw.bear),
+      risk: toGraphRisk(raw.risk),
+      adjudication: { summary: text(dict(raw.adjudication).summary) },
+    })
+  }
+
+  return {
+    rounds,
+    meta: {
+      symbol: text(metaRaw.symbol),
+      total_rounds: totalRounds,
+      blocked: typeof metaRaw.blocked === 'boolean' ? metaRaw.blocked : true,
+    },
+  }
 }

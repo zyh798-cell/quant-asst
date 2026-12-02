@@ -3,6 +3,7 @@ import type {
   AnalysisStatusResponse,
   ReportFormat,
 } from '@/types/api'
+import type { DebateGraphData } from '@/types'
 
 const DEFAULT_BASE = 'http://localhost:8000'
 
@@ -151,4 +152,17 @@ export async function fetchReport(id: string, format: ReportFormat): Promise<str
   const res = await fetchWithTimeout(reportUrl(id, format), undefined, fetch, REQUEST_TIMEOUT_MS)
   if (!res.ok) throw new ApiRequestError('http', await errorMessage(res))
   return res.text()
+}
+
+/**
+ * GET /api/studio/debate-graph —— 辩论拓扑图（Studio Debate Graph，Step O）。
+ * 真实模式传 taskId，后端从其辩论产物映射；后端不可达 / 任务不存在时
+ * 回落确定性 mock，前端拿到合法结构即可渲染（不白屏）。
+ */
+export async function fetchDebateGraph(taskId?: string): Promise<DebateGraphData> {
+  const url = `${apiBase()}/api/studio/debate-graph`
+  const params = taskId ? `?task_id=${encodeURIComponent(taskId)}` : ''
+  const res = await fetchWithTimeout(`${url}${params}`, undefined, fetch, REQUEST_TIMEOUT_MS)
+  if (!res.ok) throw new ApiRequestError('http', await errorMessage(res))
+  return (await res.json()) as DebateGraphData
 }

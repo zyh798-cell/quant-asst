@@ -4,6 +4,7 @@ import type {
   AuditBrief,
   BacktestResult,
   DebateBrief,
+  DebateGraphData,
   EquityPoint,
   ReportBrief,
   RunConfig,
@@ -136,6 +137,43 @@ export function buildMockDebate(): DebateBrief {
     bear_points: ['参数窗口敏感', '样本外收益衰减明显'],
     risk_findings: ['过度依赖单一参数窗口', '未计入冲击成本'],
     rationale: '方向性证据成立，但参数稳健性不足，建议收缩窗口并复核成本假设。',
+  }
+}
+
+/**
+ * 辩论拓扑图样例（确定性，无随机 / 无时间戳）。
+ * 三轮 bull -> bear -> risk -> adjudication：前两轮风控放行（kept），
+ * 末轮致命级发现（critical + blocked），adjudication 摘要落末轮。
+ * 与后端 mock_graph() 同形，供离线演示与契约校验。
+ */
+export function buildMockDebateGraph(): DebateGraphData {
+  return {
+    rounds: [
+      {
+        round: 1,
+        bull: { summary: '趋势样本内有效，双均线金叉捕捉主升段', verdict: 'kept' },
+        bear: { summary: '参数窗口敏感，震荡市胜率被磨损', verdict: 'kept' },
+        risk: { severity: 'low', blocked: false },
+        adjudication: { summary: '' },
+      },
+      {
+        round: 2,
+        bull: { summary: '回撤集中于少数交易日，可容忍', verdict: 'kept' },
+        bear: { summary: '样本外收益衰减明显', verdict: 'kept' },
+        risk: { severity: 'medium', blocked: false },
+        adjudication: { summary: '' },
+      },
+      {
+        round: 3,
+        bull: { summary: '正期望成立，建议采纳', verdict: 'rejected' },
+        bear: { summary: '未计入冲击成本，尾部风险未覆盖', verdict: 'rejected' },
+        risk: { severity: 'critical', blocked: true },
+        adjudication: {
+          summary: '三轮风控一致指出未附回测指标，多空论点均无可核验数字，按 fail-closed 拦截。',
+        },
+      },
+    ],
+    meta: { symbol: 'cn:600519', total_rounds: 3, blocked: true },
   }
 }
 

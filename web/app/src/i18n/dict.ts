@@ -273,6 +273,27 @@ const ZH = {
   summaryReport: '已生成 Markdown 报告（HTML 报告见真实模式）',
   taskFailed: '任务失败',
   taskRunFailed: '任务执行失败',
+
+  // ---- 辩论拓扑图（Step O：Studio Debate Graph）----
+  tabDebateGraph: '辩论拓扑',
+  dgTitle: '辩论拓扑图',
+  dgRound: '第 {n} 轮',
+  dgRoundLabel: '轮',
+  dgRoleBull: '多头',
+  dgRoleBear: '空头',
+  dgRoleRisk: '风控核验',
+  dgRoleAdjudicator: '裁决',
+  dgSeverity: '严重级',
+  dgBlocked: '已拦截',
+  dgUnblocked: '未拦截',
+  dgStateKept: '通过',
+  dgStateRejected: '驳回',
+  dgStatePending: '待定',
+  dgStateNeutral: '风控中立',
+  dgCritical: '致命（fail-closed）',
+  dgFallback: '字段缺失：已降级为静态骨架图，节点状态不可核验。',
+  dgReducedMotion: '已按系统「减少动态效果」偏好关闭流动动画。',
+  dgBlockedBadge: '风控门控已拦截：本策略存在致命缺陷，禁止生成实盘交易建议',
 }
 
 export type Dict = typeof ZH
@@ -550,6 +571,27 @@ const EN: Dict = {
   summaryReport: 'Markdown report generated (see real mode for the HTML report)',
   taskFailed: 'Task failed',
   taskRunFailed: 'Task execution failed',
+
+  // ---- Debate topology graph (Step O: Studio Debate Graph) ----
+  tabDebateGraph: 'Debate graph',
+  dgTitle: 'Debate topology',
+  dgRound: 'Round {n}',
+  dgRoundLabel: 'rounds',
+  dgRoleBull: 'Bull',
+  dgRoleBear: 'Bear',
+  dgRoleRisk: 'Risk check',
+  dgRoleAdjudicator: 'Adjudicator',
+  dgSeverity: 'Severity',
+  dgBlocked: 'Blocked',
+  dgUnblocked: 'Not blocked',
+  dgStateKept: 'Kept',
+  dgStateRejected: 'Rejected',
+  dgStatePending: 'Pending',
+  dgStateNeutral: 'Neutral risk',
+  dgCritical: 'Critical (fail-closed)',
+  dgFallback: 'Missing fields: degraded to a static skeleton graph; node states are unverifiable.',
+  dgReducedMotion: 'Flow animation disabled per your "reduce motion" system preference.',
+  dgBlockedBadge: 'Blocked by the risk gate: a fatal defect was found; live trading advice is prohibited',
 }
 
 export const DICTS: Record<Lang, Dict> = { zh: ZH, en: EN }

@@ -5,22 +5,25 @@ import {
   checkHealth,
   createAnalysis,
   fetchAnalysis,
+  fetchDebateGraph,
   fetchReport,
   reportUrl,
   toRequestFailure,
   type RequestFailure,
 } from '@/lib/api'
-import { stageData, toAudit, toBacktest, toDebate, toFinal } from '@/lib/mappers'
+import { stageData, toAudit, toBacktest, toDebate, toDebateGraph, toFinal } from '@/lib/mappers'
 import {
   buildMockAudit,
   buildMockBacktest,
   buildMockDebate,
+  buildMockDebateGraph,
   buildMockReport,
 } from '@/mocks/backtest'
 import type {
   AuditBrief,
   BacktestResult,
   DebateBrief,
+  DebateGraphData,
   FinalBrief,
   ReportBrief,
   RunConfig,
@@ -100,6 +103,8 @@ interface StudioState {
   notice: string | null
   result: BacktestResult | null
   debate: DebateBrief | null
+  /** 辩论拓扑图数据（mock 本地确定性生成 / 真实走 fetchDebateGraph）；null 表示尚未生成 */
+  debateGraph: DebateGraphData | null
   audit: AuditBrief | null
   final: FinalBrief | null
   report: ReportBrief | null
@@ -133,6 +138,7 @@ export const useStudioStore = create<StudioState>()((set, get) => {
       error: null,
       result: null,
       debate: null,
+      debateGraph: null,
       audit: null,
       final: null,
       report: null,
@@ -259,6 +265,14 @@ export const useStudioStore = create<StudioState>()((set, get) => {
     } catch {
       if (!alive()) return
     }
+    // 辩论拓扑图按需拉取（Step O 新端点；失败回落后端 mock，不阻断展示）
+    try {
+      const graph = await fetchDebateGraph(created.id)
+      if (!alive()) return
+      set({ debateGraph: toDebateGraph(graph as unknown as Record<string, unknown>) })
+    } catch {
+      if (!alive()) return
+    }
     set({ phase: 'done' })
   }
 
@@ -274,6 +288,7 @@ export const useStudioStore = create<StudioState>()((set, get) => {
     notice: null,
     result: null,
     debate: null,
+    debateGraph: null,
     audit: null,
     final: null,
     report: null,
@@ -305,6 +320,7 @@ export const useStudioStore = create<StudioState>()((set, get) => {
       // 样例数据在本地确定性生成；真实模式交由 server/ 接口层（Step B）
       const result = config.mock ? buildMockBacktest(config) : null
       const debate = config.mock ? buildMockDebate() : null
+      const debateGraph = config.mock ? buildMockDebateGraph() : null
       const audit = config.mock ? buildMockAudit() : null
 
       try {
@@ -327,6 +343,7 @@ export const useStudioStore = create<StudioState>()((set, get) => {
           backend: 'local',
           result,
           debate,
+          debateGraph,
           audit,
           report: result && debate && audit ? buildMockReport(result, debate, audit) : null,
         })

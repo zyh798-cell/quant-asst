@@ -1,0 +1,183 @@
+@reference "../../index.css";
+
+/* 辩论拓扑图：发光节点 + 流动边。色值/间距/动效全部引用 TOKENS.md 令牌，不新造。 */
+@layer components {
+  .dg-wrap {
+    @apply flex flex-col gap-3;
+  }
+
+  /* 降级提示（字段缺失 -> 静态骨架图） */
+  .dg-fallback {
+    @apply rounded-md border border-warning/40 bg-warning-soft p-3 text-label text-warning-ink;
+  }
+
+  /* 横向滚动容器：移动端不破版（min-width 锁住最小可视宽） */
+  .dg-scroll {
+    overflow-x: auto;
+    min-width: 0;
+    border-radius: var(--radius-md);
+  }
+
+  .dg-svg {
+    display: block;
+    width: 100%;
+    min-width: 640px; /* 保证 3 轮可读，窄屏横向滚动而非压扁 */
+    height: auto;
+  }
+
+  /* ---- 轮次表头 ---- */
+  .dg-roundlabel {
+    font-family: var(--font-body);
+    font-size: var(--text-caption);
+    font-weight: 600;
+    fill: var(--color-muted);
+  }
+
+  /* ---- 边 ---- */
+  .dg-edge-base {
+    stroke: var(--color-rule-strong);
+    stroke-width: 1.5;
+    fill: none;
+  }
+  .dg-arrowhead {
+    fill: var(--color-ink-300);
+  }
+  /* 流动虚线：dashoffset 位移制造「数据在流动」的观感 */
+  .dg-edge-flow {
+    stroke: var(--color-accent);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-dasharray: 4 12;
+    fill: none;
+    animation: dg-flow 1.4s var(--ease-linear) infinite;
+  }
+
+  /* ---- 节点 ---- */
+  .dg-node rect {
+    fill: var(--color-surface);
+    stroke: var(--color-rule);
+    stroke-width: 1.5;
+  }
+  .dg-node__role {
+    font-family: var(--font-body);
+    font-size: 13px;
+    font-weight: 600;
+    fill: var(--color-ink);
+  }
+  .dg-node__state {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    fill: var(--color-muted);
+  }
+  .dg-node__sum {
+    font-family: var(--font-body);
+    font-size: 12px;
+    fill: var(--color-body);
+  }
+  .dg-node__sub {
+    font-family: var(--font-body);
+    font-size: 11px;
+    fill: var(--color-muted);
+  }
+
+  /* 节点状态着色（通过/驳回/待定 三语义 + fail-closed critical 醒目） */
+  .dg-node--kept rect {
+    stroke: var(--color-success);
+    fill: var(--color-success-soft);
+  }
+  .dg-node--kept .dg-node__state {
+    fill: var(--color-success-ink);
+  }
+  .dg-node--rejected rect {
+    stroke: var(--color-danger);
+    fill: var(--color-danger-soft);
+  }
+  .dg-node--rejected .dg-node__state {
+    fill: var(--color-danger-ink);
+  }
+  .dg-node--pending rect {
+    stroke: var(--color-info);
+    stroke-dasharray: 5 4;
+    fill: var(--color-info-soft);
+  }
+  .dg-node--pending .dg-node__state {
+    fill: var(--color-info-ink);
+  }
+
+  /* fail-closed 的 critical 节点：醒目发光环（仅语义需要时启用，非装饰） */
+  .dg-node--critical rect {
+    stroke: var(--color-critical);
+    stroke-width: 2.5;
+    filter: url(#dg-glow);
+  }
+  .dg-node--critical .dg-node__state {
+    fill: var(--color-critical-ink);
+    font-weight: 700;
+  }
+
+  /* ---- hover / focus 浮层 ---- */
+  .dg-tooltip {
+    box-sizing: border-box;
+    overflow: hidden;
+    width: 100%;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--color-rule);
+    background: var(--color-surface);
+    padding: var(--space-2) var(--space-3);
+    font-family: var(--font-body);
+    font-size: var(--text-caption);
+    line-height: var(--text-caption--line-height, 1.45);
+    color: var(--color-body);
+    box-shadow: var(--shadow-md);
+  }
+
+  /* ---- 图例 ---- */
+  .dg-legend {
+    @apply flex flex-wrap gap-x-4 gap-y-1 text-caption text-muted;
+  }
+  .dg-legend__item {
+    @apply inline-flex items-center gap-1.5;
+  }
+  .dg-legend__item i {
+    @apply inline-block size-2.5 rounded-sm;
+    background: var(--color-info);
+  }
+  .dg-legend__item[data-legend="kept"] i {
+    background: var(--color-success);
+  }
+  .dg-legend__item[data-legend="rejected"] i {
+    background: var(--color-danger);
+  }
+  .dg-legend__item[data-legend="pending"] i {
+    background: var(--color-info);
+  }
+  .dg-legend__critical i {
+    background: var(--color-critical);
+    box-shadow: 0 0 0 2px var(--color-critical-soft, var(--color-danger-soft));
+  }
+
+  /* ---- 门控拦截徽标 ---- */
+  .dg-blocked {
+    @apply rounded-md border border-critical/40 bg-danger-soft p-3 text-label font-medium text-critical-ink;
+  }
+}
+
+/* 流动边动画（仅位移 stroke-dashoffset，不触发布局） */
+@keyframes dg-flow {
+  from {
+    stroke-dashoffset: 16;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* 减少动效：关流动动画只留静态图（保留状态与颜色） */
+@media (prefers-reduced-motion: reduce) {
+  .dg-edge-flow {
+    animation: none;
+    stroke-dasharray: none;
+    opacity: 0.35; /* 退化为细静态线，不误导为「有动画」 */
+  }
+}

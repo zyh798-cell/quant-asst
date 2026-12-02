@@ -11,6 +11,7 @@ import {
 
 import { DrawdownChart } from '@/components/charts/DrawdownChart'
 import { EquityChart } from '@/components/charts/EquityChart'
+import { DebateGraph } from '@/components/debate/DebateGraph'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -112,6 +113,7 @@ export function StudioPage() {
     notice,
     result,
     debate,
+    debateGraph,
     audit,
     final,
     report,
@@ -361,6 +363,7 @@ export function StudioPage() {
                 <TabsList>
                   <TabsTrigger value="backtest">{t.tabBacktest}</TabsTrigger>
                   <TabsTrigger value="debate">{t.tabDebate}</TabsTrigger>
+                  <TabsTrigger value="debate-graph">{t.tabDebateGraph}</TabsTrigger>
                   <TabsTrigger value="report">{t.tabReport}</TabsTrigger>
                 </TabsList>
 
@@ -552,6 +555,23 @@ export function StudioPage() {
                         )}
                       </CardContent>
                     </Card>
+                  )}
+                </TabsContent>
+
+                <TabsContent value="debate-graph" className="flex flex-col gap-4">
+                  {debateGraph ? (
+                    <Card>
+                      <CardHeader>
+                        <CardTitle>{t.dgTitle}</CardTitle>
+                      </CardHeader>
+                      <CardContent>
+                        <DebateGraph data={debateGraph} t={t} />
+                      </CardContent>
+                    </Card>
+                  ) : (
+                    <CardContent className="py-10 text-center text-label text-muted">
+                      <p>{t.reportEmpty}</p>
+                    </CardContent>
                   )}
                 </TabsContent>
 

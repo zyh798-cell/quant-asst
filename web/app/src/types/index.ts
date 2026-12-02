@@ -70,6 +70,51 @@ export interface DebateBrief {
   rationale: string
 }
 
+/**
+ * 辩论拓扑图节点状态：通过（kept）/ 驳回（rejected）/ 待核验（pending）。
+ * 与后端 DebateGraphNode.verdict 一一对应（server/schemas.py）。
+ */
+export type DebateNodeVerdict = 'kept' | 'rejected' | 'pending'
+
+/** 拓扑图单方节点：该轮摘要 + 经风控校验的留存状态。 */
+export interface DebateGraphNode {
+  summary: string
+  verdict: DebateNodeVerdict
+}
+
+/** 拓扑图风控节点：本轮最高严重级 + 是否拦截。 */
+export interface DebateGraphRisk {
+  severity: RiskLevel
+  blocked: boolean
+}
+
+/** 拓扑图裁决节点：最终结论摘要（仅末轮填充）。 */
+export interface DebateGraphAdjudication {
+  summary: string
+}
+
+/** 拓扑图单轮：bull -> bear -> risk -> adjudication 四类节点。 */
+export interface DebateGraphRound {
+  round: number
+  bull: DebateGraphNode
+  bear: DebateGraphNode
+  risk: DebateGraphRisk
+  adjudication: DebateGraphAdjudication
+}
+
+/** 拓扑图元信息：标的、总轮次、是否被门控拦截。 */
+export interface DebateGraphMeta {
+  symbol: string
+  total_rounds: number
+  blocked: boolean
+}
+
+/** GET /api/studio/debate-graph 响应体（Studio Debate Graph 面板数据源）。 */
+export interface DebateGraphData {
+  rounds: DebateGraphRound[]
+  meta: DebateGraphMeta
+}
+
 export interface ReportBrief {
   markdown: string
   html_url: string | null
