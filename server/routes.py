@@ -1,4 +1,4 @@
-"""API 路由：任务创建 / 状态查询 / 报告读取。
+"""API 路由：任务创建 / 状态查询 / 报告读取 / 辩论拓扑图。
 
 路径与前端约定（Step B）：
 
@@ -6,15 +6,18 @@
 - ``GET  /api/analyses``              任务列表（便于调试）
 - ``GET  /api/analyses/{id}``         状态 + 已完成阶段产物（前端 1~2s 轮询）
 - ``GET  /api/analyses/{id}/report``  报告内容（``format=md|html``）
+- ``GET  /api/studio/debate-graph``   辩论拓扑图（Studio Debate Graph，Step O）
 """
 
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query, Response
 
+from server.debate_graph import mock_graph, outcome_to_graph
 from server.schemas import (
     AnalysisCreateRequest,
     AnalysisStatusResponse,
+    DebateGraphResponse,
     ReportFormat,
 )
 from server.tasks import TaskManager
@@ -61,5 +64,25 @@ def create_router(manager: TaskManager) -> APIRouter:
             raise HTTPException(status_code=404, detail="报告尚未生成或任务不存在")
         content, content_type = result
         return Response(content=content, media_type=content_type)
+
+    @router.get("/studio/debate-graph", response_model=DebateGraphResponse)
+    def get_debate_graph(task_id: str | None = Query(default=None)) -> DebateGraphResponse:
+        """辩论拓扑图（Studio Debate Graph 面板，Step O）。
+
+        - 不带 ``task_id``：返回确定性 mock 拓扑，供离线演示（同输入两次逐字一致）。
+        - 带 ``task_id`` 且该任务辩论阶段已完成：从其辩论产物
+          （``DebateOutcome``）映射为拓扑结构，不新造数据模型。
+        - 带 ``task_id`` 但任务不存在 / 辩论未完成：回落确定性 mock，
+          保证前端拿到合法结构、渲染不白屏。
+        """
+        if task_id:
+            task = manager.get(task_id)
+            if task is not None:
+                debate_stage = next(
+                    (s for s in task.stages if s.stage == "debate"), None
+                )
+                if debate_stage and debate_stage.data:
+                    return outcome_to_graph(debate_stage.data)
+        return mock_graph()
 
     return router

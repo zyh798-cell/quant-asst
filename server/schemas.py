@@ -39,6 +39,9 @@ ReportFormat = Literal["md", "html"]
 #: 报告语言（与 core.i18n 一致；空串表示沿用进程配置默认）
 ReportLang = Literal["zh", "en"]
 
+#: 风险级别（与 core.schemas.RiskLevel 一致；拓扑图风控节点严重度）
+RiskLevel = Literal["low", "medium", "high", "critical"]
+
 #: 市场别名 -> 枚举值（口径与 ``core.markets._MARKET_ALIASES`` 保持一致）
 _MARKET_ALIASES: dict[str, str] = {
     "cn": "cn_stock",
@@ -215,3 +218,72 @@ class AnalysisStatusResponse(BaseModel):
     notice: str | None = None
     report: ReportRef | None = None
     request: AnalysisRequestEcho | None = None
+
+
+# ---------------------------------------------------------------------------
+# 辩论拓扑图（Step O：Studio Debate Graph 可视化契约）
+#
+# 响应结构固定为 {rounds: [...], meta: {...}}。bull / bear / risk /
+# adjudication 四类节点字段与前端 DebateGraphData 一一对应；字段口径来自
+# 现有 DebateOutcome（round_transcripts + verdict），不新造业务模型。
+# ---------------------------------------------------------------------------
+
+#: 拓扑图角色节点的状态 token（前端据此着色 通过/驳回/待定）
+NodeVerdict = Literal["kept", "rejected", "pending"]
+
+
+class DebateGraphNode(BaseModel):
+    """单一方的轮次节点：摘要 + 该轮状态。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    summary: str = ""
+    verdict: NodeVerdict = "pending"
+
+
+class DebateGraphRisk(BaseModel):
+    """风控核验节点的轮次结论：严重级别 + 是否拦截。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    severity: RiskLevel = "critical"
+    blocked: bool = True
+
+
+class DebateGraphAdjudication(BaseModel):
+    """裁决节点：最终结论摘要（仅末轮填充，其余轮为空串）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    summary: str = ""
+
+
+class DebateGraphRound(BaseModel):
+    """单轮拓扑：bull -> bear -> risk -> adjudication 四类节点。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    round: int = Field(ge=1, le=3)
+    bull: DebateGraphNode
+    bear: DebateGraphNode
+    risk: DebateGraphRisk
+    adjudication: DebateGraphAdjudication
+
+
+class DebateGraphMeta(BaseModel):
+    """拓扑图元信息：标的、总轮次、是否被门控拦截。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    symbol: str = ""
+    total_rounds: int = 0
+    blocked: bool = False
+
+
+class DebateGraphResponse(BaseModel):
+    """GET /api/studio/debate-graph 的响应体。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rounds: list[DebateGraphRound]
+    meta: DebateGraphMeta
