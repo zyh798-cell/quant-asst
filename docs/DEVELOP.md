@@ -184,6 +184,19 @@ Get-ChildItem cli.py            # 应能看到 cli.py
 - 若其他模块先于 `core.llm` 导入 litellm，导入期告警无法追溯消除（已用常量置 0 兜底）。
 - 真实模式下该告警属正常行为，不影响功能。
 
+### OpenBLAS 内存分配失败（optimize / 回测多线程）
+
+沙箱子进程里 OpenBLAS 默认按 CPU 核数开线程，偶尔 over-allocate 触发
+`OpenBLAS error: Memory allocation still failed after 10 retries`（多见于
+`optimize` 网格寻优、非逻辑错误）。跑 `optimize` / 大窗口 `backtest` 前设
+`OMP_NUM_THREADS=1`（连带 `OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1`）即可，
+不影响策略判定或结果。
+
+```bash
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  uv run python cli.py optimize cn:600519 --grid "short_window=5,10;long_window=20,30"
+```
+
 ### 未来函数确定性检查
 
 `backtest/lookahead.py` 提供截断历史一致性审计：把数据截断到前 k 行重跑同一策略，
