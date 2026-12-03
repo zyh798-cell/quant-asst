@@ -12,11 +12,11 @@
   <a href="https://github.com/zyh798-cell/quant-asst/actions/workflows/ci.yml">
     <img src="https://github.com/zyh798-cell/quant-asst/actions/workflows/ci.yml/badge.svg" alt="CI">
   </a>
-  <a href="https://github.com/zyh798-cell/quant-asst">
-    <img src="https://img.shields.io/badge/zyh798--cell%2Fquant--asst-3776ab" alt="zyh798-cell/quant-asst">
+  <a href="https://github.com/zyh798-cell/quant-asst/releases">
+    <img src="https://img.shields.io/github/v/release/zyh798-cell/quant-asst" alt="Release">
   </a>
   <a href="https://zyh798-cell.github.io/quant-asst/">
-    <img src="https://img.shields.io/badge/在线演示-Live-18A67C" alt="在线演示">
+    <img src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E6%BC%94%E7%A4%BA-Live-18A67C" alt="在线演示">
   </a>
 </p>
 
