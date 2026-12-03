@@ -52,6 +52,12 @@ Quant Asst 是一个基于多 Agent 协作的量化策略研究与风控审计�
 - **行情本地缓存**：日线缓存优先读本地 Parquet，未命中经适配器抓取并写回，重复运行不重复联网。
 - **前复权口径（qfq / forward-adjusted）**：A 股日线统一抓取前复权价，消除分红除权日的假跳空，避免双均线等策略在除权日产生假金叉/死叉；美股为实际成交价、无复权概念。复权口径写入缓存文件名（`<code>__<start>__<end>__qfq.parquet`），不同口径互不污染。
 
+<p align="center">
+  <img src="assets/docs-preview/debate-topology.png" alt="Studio 辩论拓扑图：多头、空头、风控核验与最终裁决的多 Agent 流程" width="800">
+  <br>
+  <em>Studio 辩论拓扑图（Debate Graph）：把多头 → 空头 → 风控核验 → 最终裁决的多 Agent 辩论流程渲染为发光节点与流动边，数据来自真实辩论记录。</em>
+</p>
+
 ## 快速开始
 
 ### 环境要求

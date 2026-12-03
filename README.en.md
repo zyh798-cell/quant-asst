@@ -52,6 +52,12 @@ Quant Asst is a multi-agent framework for quantitative strategy research and ris
 - **Local market-data cache**: daily bars are read from a local Parquet cache first and fetched through the adapter on a miss, so repeated runs do not hit the network again.
 - **Forward-adjusted pricing (qfq)**: A-share daily bars are always fetched forward-adjusted to remove the artificial gap created by cash dividends and rights issues, which would otherwise produce false golden/dead crosses for moving-average strategies. US equities use actual traded prices (no adjustment concept). The adjustment convention is part of the cache file name (`<code>__<start>__<end>__qfq.parquet`), so conventions never contaminate each other.
 
+<p align="center">
+  <img src="assets/docs-preview/debate-topology.png" alt="Studio debate topology: the multi-agent flow from bull, bear, risk checker to final adjudication" width="800">
+  <br>
+  <em>Studio debate graph: renders the bull, bear, risk-check and adjudication multi-agent debate flow as glowing nodes and flowing edges, driven by real debate records.</em>
+</p>
+
 ## Getting Started
 
 ### Requirements
