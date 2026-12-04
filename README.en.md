@@ -27,6 +27,7 @@
 Quant Asst is a multi-agent framework for quantitative strategy research and risk-control auditing. It parses a natural-language strategy hypothesis into executable code, runs an event-driven backtest inside a local sandbox, then subjects the result to a bull/bear debate, an independent red-team audit, and a deterministic risk gate before producing an archivable Markdown report plus an interactive HTML report. The project is intended for research and technical demonstration only; it does not provide live order placement and does not constitute investment advice.
 
 **Live demo**: <https://zyh798-cell.github.io/quant-asst/> (GitHub Pages serves the static front end; the workbench defaults to an offline mock mode that can be exercised in full. Real mode requires running `server/` locally.)
+**Landing page**: <https://zyh798-cell.github.io/quant-asst/landing/> (single-page site showcasing the five-stage pipeline, multi-agent debate topology and core metrics).
 
 <div align="center">
   <img src="assets/docs-preview/demo-hero.gif" alt="Homepage K-line scene with candles growing one by one" width="800">
