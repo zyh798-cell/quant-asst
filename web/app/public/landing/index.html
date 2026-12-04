@@ -278,25 +278,32 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line);background:r
     <div class="sec-head reveal">
       <div class="kick">Numbers</div>
       <h2 class="h2">指标<span class="grad">一屏看全</span></h2>
-      <p class="sub">样本来自真实归档 demo 与研究引擎产物，用于展示端到端能力，不构成投资建议。</p>
+      <p class="sub">指标区分真实归档回测与 mock 演示示例并分别标注来源，用于展示端到端能力，不构成投资建议。</p>
     </div>
     <div class="bento reveal">
       <div class="cell big">
-        <div class="v grad">21.12%</div>
-        <div class="t">年化收益</div>
-        <div class="d">样本数据 · 最大回撤 <b>-9.35%</b></div>
+        <div class="v grad">+1.397</div>
+        <div class="t">样本外夏普 · 真实回测归档</div>
+        <div class="d">cn:600519 前复权 · 最优组合 short=5 / long=30<br>样本内 <b>-1.013</b> · 样本外独立区间（起点 2026-05-06）</div>
+      </div>
+      <div class="cell">
+        <div class="v">21.12%</div>
+        <div class="t">年化收益 · 回撤 -9.35%</div>
+        <div class="d" style="color:#e879f9">mock 演示示例 · 非真实回测</div>
       </div>
       <div class="cell">
         <div class="v">1.40</div>
-        <div class="t">夏普比率</div>
-      </div>
-      <div class="cell">
-        <div class="v">60%</div>
-        <div class="t">交易胜率</div>
+        <div class="t">夏普 · 胜率 60%</div>
+        <div class="d" style="color:#e879f9">mock 演示示例 · 非真实回测</div>
       </div>
       <div class="cell">
         <div class="v">341<span style="font-size:.5em;color:var(--ink-3)"> +</span> 24</div>
         <div class="t">后端 / 前端测试全绿</div>
+      </div>
+      <div class="cell">
+        <div class="v" style="font-size:clamp(1.6rem,3.4vw,2.2rem);color:#e879f9">blocked</div>
+        <div class="t">fail-closed 风控拦截</div>
+        <div class="d">审计对未来区间前视数据判 critical，主动拒绝输出回测建议（引擎正确行为）</div>
       </div>
       <div class="cell">
         <div class="v">0</div>
@@ -304,12 +311,12 @@ footer{position:relative;z-index:2;border-top:1px solid var(--line);background:r
         <div class="d">拓扑图为手写 SVG</div>
       </div>
       <div class="cell wide">
-        <div class="v grad">4.8<span style="font-size:.4em"> MB</span></div>
+        <div class="v grad">≈5.0<span style="font-size:.4em"> MB</span></div>
         <div class="t">单文件交互式 HTML 报告</div>
         <div class="d">内联 Plotly，离线可开</div>
       </div>
     </div>
-    <div class="sample reveal">样本数据：cn:600519&nbsp;&nbsp;2025-01-05 ~ 2025-11-20&nbsp;&nbsp;前复权口径</div>
+    <div class="sample reveal">真实归档区间：cn:600519&nbsp;&nbsp;2025-01-06 ~ 2026-11-20&nbsp;&nbsp;前复权口径 · 样本外起点 2026-05-06</div>
   </section>
 
   <!-- QUICKSTART -->
