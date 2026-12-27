@@ -82,7 +82,7 @@ export function buildMockBacktest(config: RunConfig): BacktestResult {
       losses += 1
       lossSum += -pnl
     }
-    trades.push({ date: dates[i], side: 'sell', price, shares: position, amount: position * price, pnl })
+    trades.push({ date: dates[i], side: 'sell', price, shares: position, amount: position * price, pnl, pnl_net: pnl })
     position = 0
   }
   for (let i = 2; i < days - 2; i += 1) {
@@ -97,7 +97,7 @@ export function buildMockBacktest(config: RunConfig): BacktestResult {
     if (position === 0 && crossedUp) {
       position = Math.floor(cash / price)
       cash -= position * price
-      trades.push({ date: dates[i], side: 'buy', price, shares: position, amount: position * price, pnl: null })
+      trades.push({ date: dates[i], side: 'buy', price, shares: position, amount: position * price, pnl: null, pnl_net: null })
     } else if (position > 0 && entry !== null && (crossedDown || price <= entry * STOP_LOSS)) {
       close(i, price)
     }

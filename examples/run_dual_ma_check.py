@@ -20,10 +20,14 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from backtest.engine import run_event_backtest  # noqa: E402
-from backtest.market_rules import CN_STOCK_RULES  # noqa: E402
+from backtest.market_rules import get_rules  # noqa: E402
 from examples.dual_ma import generate_positions  # noqa: E402
 
 INITIAL_CAPITAL = 1_000_000.0
+
+# 走统一解析入口（支持 QUANT_ASST_COST_PRESET / 旧变量兼容），
+# 不直接引用模块级规则常量，避免绕过环境变量。
+RULES = get_rules("cn_stock")
 
 
 def make_ohlcv(close: np.ndarray) -> pd.DataFrame:
@@ -70,7 +74,7 @@ def check_synthetic() -> None:
         np.linspace(160.0, 90.0, n - half),
     ])
     result = run_event_backtest(
-        make_ohlcv(prices), generate_positions, CN_STOCK_RULES,
+        make_ohlcv(prices), generate_positions, RULES,
         initial_capital=INITIAL_CAPITAL,
     )
     _report("合成-先涨后跌", result)
@@ -86,7 +90,7 @@ def check_synthetic() -> None:
     # 场景 B：单边上涨（金叉后持有一段，总收益应为正）
     prices_up = np.linspace(100.0, 220.0, n)
     result_up = run_event_backtest(
-        make_ohlcv(prices_up), generate_positions, CN_STOCK_RULES,
+        make_ohlcv(prices_up), generate_positions, RULES,
         initial_capital=INITIAL_CAPITAL,
     )
     _report("合成-单边上涨", result_up)
@@ -105,7 +109,7 @@ def check_cached_real() -> None:
     for f in files:
         df = pd.read_parquet(f)
         result = run_event_backtest(
-            df, generate_positions, CN_STOCK_RULES, initial_capital=INITIAL_CAPITAL,
+            df, generate_positions, RULES, initial_capital=INITIAL_CAPITAL,
         )
         _report(f"真实缓存-{f.stem}", result)
         assert result["metrics"]["overall"]["n_trades"] >= 1, \

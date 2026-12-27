@@ -53,12 +53,14 @@ class Settings(BaseSettings):
         """fail-closed：非法报告语言直接报错，不静默回落。"""
         return normalize_report_language(v)
 
-    # ---- 回测成本（历史遗留字段）----
-    #: ⚠️ 回测链路实际读取的是 ``backtest.market_rules.MarketRules`` 及其命名预设
-    #: （``cn_a_share_2026`` / ``legacy_bundled``），本组字段仅为兼容旧调用方保留，
-    #: 不参与撮合与记账。默认值对齐 A 股 2026 预设（佣金万 2.5 双边、滑点 5bps）。
-    trade_cost_rate: float = 0.00025  # 佣金费率（双边）；分项与最低佣金见 MarketRules
-    slippage_rate: float = 0.0005     # 滑点 5bps
+    # ---- 回测成本（仅旧配置兼容，回测不读取）----
+    #: ⚠️ **回测与报告均不读取本组字段**：撮合与记账只认
+    #: ``backtest.market_rules.MarketRules`` 及其命名预设
+    #: （``cn_a_share_2026`` / ``legacy_bundled``），成本以 MarketRules 预设为准。
+    #: 保留字段仅为兼容旧调用方与历史 .env；默认值只是对齐 A 股 2026 预设的展示值，
+    #: 修改它们不会改变任何回测结果（不存在第二套费率口径）。
+    trade_cost_rate: float = 0.00025  # 仅旧配置兼容：回测不读取（见 MarketRules）
+    slippage_rate: float = 0.0005     # 仅旧配置兼容：回测不读取（见 MarketRules）
     train_test_split: float = 0.7     # 样本内/外切分（样本外 30%，硬约束 5）
 
     # ---- Docker 沙箱（硬约束 3）----

@@ -10,6 +10,8 @@
 5. **T+1**：显式记录最近买入日，当日买入当日禁止卖出（日频「信号次日执行」
    结构本身即满足 T+1，此处为防御性双保险）；
 6. **样本外区间**：按 ``train_ratio`` 切分，样本内/外指标分别输出，供过拟合审计。
+   样本外毛净值会**重新设定成本基数**（只回补样本外发生的成本），避免样本内累计
+   成本成为样本外毛收益的分母偏移。
 
 信号-执行分离（防未来函数的结构性保障）：
     策略函数在 t 日收盘后输出目标仓位 ``target[t]``，引擎在 t+1 日开盘执行 ——
@@ -117,7 +119,7 @@ def run_event_backtest(
     # ---- 逐日事件循环 ----
     cash = float(initial_capital)
     shares = 0.0            # 净持仓（负值为空头）
-    avg_cost = 0.0          # 持仓平均成本（仅价格口径，用于毛盈亏 pnl）
+    avg_cost = 0.0          # 持仓平均成本（仅价格口径，用于费前盈亏 pnl）
     avg_cost_net = 0.0      # 持仓平均成本（含买入 explicit 费用，用于净盈亏 pnl_net）
     last_buy_date: str | None = None  # T+1 防御检查用
     nav_list: list[float] = []
@@ -143,9 +145,10 @@ def run_event_backtest(
             卖出  cash += 成交额 − 佣金 − 卖出印花税 − 过户费
 
         盈亏口径（两条并行维护的持仓成本基准）：
-            pnl     毛盈亏 —— 仅用价格基准 ``avg_cost``（滑点已含在 price_eff 内）；
-            pnl_net 净盈亏 —— 用含买入 explicit 费用的基准 ``avg_cost_net``，
-                    卖出/平空时再扣本次卖出的 explicit 费用。
+            pnl     费前盈亏 —— 仅用价格基准 ``avg_cost``；滑点已含在 ``price_eff``
+                    内，但**未扣**佣金 / 印花税 / 过户费（故不可解读为到手收益）；
+            pnl_net 净盈亏   —— 用含买入 explicit 费用的基准 ``avg_cost_net``，
+                    卖出/平空时再扣本次卖出的 explicit 费用，即真正到手口径；
             开仓笔（加多 / 开空）两列均为 0，费用资本化进基准，由平仓笔实现。
         """
         nonlocal cash, shares, avg_cost, avg_cost_net, last_buy_date, total_cost
@@ -189,7 +192,7 @@ def run_event_backtest(
             total_stamp += stamp_tax
             total_transfer += transfer
             total_slippage += slippage_cost
-            if shares < 0:  # 平空：毛 = (开空均价 − 平空价) × 数量；净再扣本次买入费用
+            if shares < 0:  # 平空：费前 = (开空均价 − 平空价) × 数量；净再扣本次买入费用
                 pnl = (avg_cost - price_eff) * qty
                 pnl_net = avg_cost_net * qty - (price_eff * qty + fee)
                 new_shares = shares + qty
@@ -236,7 +239,7 @@ def run_event_backtest(
             total_stamp += stamp_tax
             total_transfer += transfer
             total_slippage += slippage_cost
-            if shares > 0:  # 卖出多头：毛 = (卖价 − 价格均价) × 数量；净再扣本次卖出费用
+            if shares > 0:  # 卖出多头：费前 = (卖价 − 价格均价) × 数量；净再扣本次卖出费用
                 pnl = (price_eff - avg_cost) * qty
                 pnl_net = (price_eff * qty - fee) - avg_cost_net * qty
                 new_shares = shares - qty
@@ -338,6 +341,16 @@ def run_event_backtest(
     n_trades_in = sum(1 for t in trades if t["date"] < out_sample_start)
     n_trades_out = len(trades) - n_trades_in
 
+    # 样本外毛净值必须**重新设定成本基数**（Step T1.2）：
+    # 直接切片全局 gross_nav 会把样本内累计成本当作样本外毛净值的起始偏移，
+    # 使 gross_total_return 的分母混入样本内成本而失真。
+    # 口径：gross_out = nav_out + (cum_cost_out − base_out)，
+    # base_out = 样本外起点之前的累计成本（= 样本内成本 cost_in，边界为 0 时取 0），
+    # 于是该区间毛净值只回补**本区间**发生的成本，与下面传入的 period_cost=cost_out
+    # 严格同口径（gross_out 期末 − nav 期末 == cost_out）。
+    base_out = float(cum_cost.iloc[split_idx - 1]) if split_idx > 0 else 0.0
+    gross_out = nav.iloc[split_idx:] + (cum_cost.iloc[split_idx:] - base_out)
+
     metrics = {
         "overall": compute_metrics(
             nav, [t["pnl_net"] for t in sell_trades], periods_per_year, n_trades=len(trades),
@@ -349,7 +362,7 @@ def run_event_backtest(
         ),
         "out_sample": compute_metrics(
             nav.iloc[split_idx:], pnl_out, periods_per_year, n_trades=n_trades_out,
-            gross_nav=gross_nav.iloc[split_idx:], period_cost=cost_out,
+            gross_nav=gross_out, period_cost=cost_out,
         ),
     }
 
@@ -371,6 +384,8 @@ def run_event_backtest(
         "equity_curve": {
             "dates": [d.strftime("%Y-%m-%d") for d in nav.index],
             "nav": [round(float(v), 6) for v in nav.to_numpy()],
+            # 全局毛净值（nav + 累计成本，基数从区间起点算起），供报告整段绘制；
+            # 样本外指标用的是 rebase 后的 gross_out，不写进这里以保持归档口径不变。
             "gross_nav": [round(float(v), 6) for v in gross_nav.to_numpy()],
         },
         "trades": trades,

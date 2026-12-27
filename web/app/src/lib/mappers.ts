@@ -80,13 +80,17 @@ export function toBacktest(data: Dict): BacktestResult {
       shares: number(row.shares),
       amount: number(row.amount),
       pnl: typeof row.pnl === 'number' ? row.pnl : null,
+      // 归档结果没有 pnl_net，回落到 pnl，避免历史回测成交表空白
+      pnl_net: typeof row.pnl_net === 'number' ? row.pnl_net : null,
     }
   })
 
-  // 盈亏比后端未直接给出，按卖出笔的已实现盈亏汇总（口径与样例数据一致）
+  // 盈亏比后端未直接给出，按卖出笔的已实现盈亏汇总。
+  // 口径必须与胜率一致（净）：优先 pnl_net，归档数据缺失时回落到 pnl。
+  const realized = (t: Trade): number => t.pnl_net ?? t.pnl ?? 0
   const sells = trades.filter((t) => t.side === 'sell')
-  const winSum = sells.reduce((acc, t) => acc + Math.max(t.pnl ?? 0, 0), 0)
-  const lossSum = sells.reduce((acc, t) => acc + Math.max(-(t.pnl ?? 0), 0), 0)
+  const winSum = sells.reduce((acc, t) => acc + Math.max(realized(t), 0), 0)
+  const lossSum = sells.reduce((acc, t) => acc + Math.max(-realized(t), 0), 0)
 
   return {
     symbol: text(dto.symbol),

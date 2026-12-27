@@ -333,3 +333,48 @@ def test_zero_signal_emits_warning(test_settings) -> None:
     assert output.result.overall.n_trades == 0
     assert any("n_trades=0" in w for w in output.sandbox.warnings), \
         f"应有零成交告警，实际 warnings={output.sandbox.warnings}"
+
+
+def test_run_backtest_resolves_legacy_cost_env(test_settings, monkeypatch) -> None:
+    """真实回测入口走 get_rules()：旧成本环境变量 -> legacy_bundled 预设 + 告警。
+
+    端到端校验（不是直接调 get_rules）：设置 QUANT_ASST_TRADE_COST_RATE 后，
+    结果里的 rules 必须是历史打包口径（佣金 0.0015、分项费为 0、滑点 10bps）。
+    """
+    import numpy as np
+    import pandas as pd
+
+    from backtest import market_rules
+    from core.markets import Symbol
+    from tools.backtest_sandbox import run_backtest_in_sandbox
+
+    monkeypatch.setattr(market_rules, "_legacy_env_warned", False)
+    monkeypatch.setenv(market_rules.LEGACY_COST_ENV, "0.0015")
+
+    n = 40
+    prices = 10.0 + np.linspace(0.0, 2.0, n)
+    df = pd.DataFrame({
+        "date": pd.bdate_range("2024-01-01", periods=n),
+        "open": prices, "high": prices * 1.01, "low": prices * 0.99,
+        "close": prices, "volume": 1e6, "amount": 1e7,
+        "suspended": False, "limit_up": np.nan, "limit_down": np.nan,
+    })
+    strategy = (
+        "def generate_positions(df):\n"
+        "    close = df.set_index('date')['close']\n"
+        "    return (close > close.rolling(3).mean()).astype(float)\n"
+    )
+
+    with pytest.warns(DeprecationWarning, match="已弃用"):
+        output = run_backtest_in_sandbox(
+            strategy, df, Symbol.parse("cn:600519"), test_settings,
+            mode="local", run_id="test-legacy-env",
+        )
+
+    rules = output.result.rules
+    assert rules["commission_rate"] == 0.0015
+    assert rules["min_commission"] == 0.0
+    assert rules["stamp_tax_rate"] == 0.0
+    assert rules["stamp_tax_rate_buy"] == 0.0
+    assert rules["transfer_fee_rate"] == 0.0
+    assert rules["slippage_bps"] == 10

@@ -424,7 +424,9 @@ export function StudioPage() {
                             <TableCell className="num text-right">{tr.shares}</TableCell>
                             <TableCell className="num text-right">{tr.amount.toFixed(2)}</TableCell>
                             <TableCell className="num text-right">
-                              {tr.pnl == null ? '—' : tr.pnl.toFixed(2)}
+                              {tr.pnl_net == null && tr.pnl == null
+                                ? '—'
+                                : (tr.pnl_net ?? tr.pnl)!.toFixed(2)}
                             </TableCell>
                           </TableRow>
                         ))}

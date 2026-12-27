@@ -183,8 +183,9 @@ class BacktestResult(StrictModel):
         description=(
             "成交明细：date/side/shares/price_raw/price/amount/cost/commission/"
             "stamp_tax/transfer_fee/slippage_cost/pnl/pnl_net/position_after，"
-            "由回测引擎产出（可选）。pnl 为毛盈亏（仅价格口径，滑点已含在 price 内），"
-            "pnl_net 为净盈亏（已扣买卖双边 explicit 费用），胜率等指标使用 pnl_net"
+            "由回测引擎产出（可选）。pnl 为费前盈亏（滑点已含在成交价 price 内，"
+            "但未扣佣金/印花税/过户费）；pnl_net 为净盈亏（已扣买卖双边 explicit 费用），"
+            "胜率等指标使用 pnl_net"
         ),
     )
 

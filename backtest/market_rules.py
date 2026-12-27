@@ -73,8 +73,11 @@ class MarketRules:
     注意：本模块刻意不依赖 pydantic —— backtest 包需在 Docker 沙箱内
     随引擎一起运行，沙箱镜像只装纯计算依赖（numpy/pandas/pyarrow）。
 
-    成本字段默认值与旧实现（打包口径）等价，确保未显式配置的路径行为不变；
-    A 股新默认见 :data:`CN_STOCK_RULES`（= ``cn_a_share_2026`` 预设）。
+    成本字段的**裸默认值**（``commission_rate=0.0003``、``min_commission=0``、
+    印花税/过户费为 0、``slippage_bps=10``）是**中性近似**，仅用于未显式配置的非 A 股
+    路径，**不是** ``legacy_bundled`` 预设（后者佣金 0.0015、分项全 0、滑点 10bps）。
+    A 股当前默认是 ``cn_a_share_2026``（见 :data:`CN_STOCK_RULES`）；需要历史复现
+    请显式使用 ``legacy_bundled``（:data:`CN_STOCK_LEGACY_RULES`）。
     """
 
     market: str = ""                      # Market 枚举值（字符串，兼容 str/枚举两种传参）

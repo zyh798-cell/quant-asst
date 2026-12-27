@@ -27,7 +27,10 @@ export interface Trade {
   price: number
   shares: number
   amount: number
+  /** 费前盈亏：滑点已含在成交价内，但未扣佣金/印花税/过户费 */
   pnl: number | null
+  /** 净盈亏：已扣买卖双边 explicit 费用（归档结果可能没有该字段） */
+  pnl_net: number | null
 }
 
 export interface BacktestResult {
