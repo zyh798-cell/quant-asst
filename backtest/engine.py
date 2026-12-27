@@ -1,8 +1,10 @@
 """自研事件驱动日频回测引擎（仅依赖 pandas/numpy，可在沙箱内独立运行）。
 
 硬约束 5 的落地清单：
-1. **滑点**：成交价按不利方向偏移（买价 ×(1+s)、卖价 ×(1-s)）；
-2. **手续费**：佣金（费率 + 最低佣金）+ 印花税（买/卖分开计）；
+1. **滑点**：成交价按不利方向偏移（买价 ×(1+s)、卖价 ×(1-s)），原始价与实际
+   成交价分别记录在 ``trades[].price_raw`` / ``trades[].price``；
+2. **手续费**：显式分项 —— 佣金（费率 + 单笔最低）+ 印花税（买/卖分开计）
+   + 过户费（双边），见 :mod:`backtest.market_rules` 的成本预设；
 3. **涨跌停**：成交开盘价触及涨停（买入）或跌停（卖出）时视为无法成交；
 4. **停牌**：``suspended=True`` 的交易日禁止一切成交，净值照常记账；
 5. **T+1**：显式记录最近买入日，当日买入当日禁止卖出（日频「信号次日执行」
@@ -118,12 +120,27 @@ def run_event_backtest(
     avg_cost = 0.0          # 持仓平均成本（按当前方向维护）
     last_buy_date: str | None = None  # T+1 防御检查用
     nav_list: list[float] = []
+    gross_nav_list: list[float] = []   # 毛净值口径：nav + 累计成本（含滑点），同成交序列反事实
+    cum_cost_list: list[float] = []    # 与 nav 对齐的累计成本
     trades: list[dict] = []
-    total_cost = 0.0
+    total_cost = 0.0                    # 佣金 + 印花税 + 过户费 + 滑点（与 schema 描述一致）
+    total_commission = total_stamp = total_transfer = total_slippage = 0.0
 
     def _execute(delta: float, i: int) -> None:
-        """按方向执行一笔成交（含成本/滑点/涨跌停/T+1 检查）。"""
+        """按方向执行一笔成交（含分项成本 / 滑点 / 涨跌停 / T+1 检查）。
+
+        成本分项（费率全部读自 ``rules``，撮合逻辑内不硬编码）：
+            commission = max(成交额 × commission_rate, min_commission)（双边）
+            stamp_tax  = 成交额 × (买入用 stamp_tax_rate_buy / 卖出用 stamp_tax_rate)
+            transfer   = 成交额 × transfer_fee_rate（双边）
+            slippage   = 数量 × |实际成交价 − 原始开盘价|（买入多付 / 卖出少收）
+
+        现金口径：
+            买入  cash -= 成交额 + 佣金 + 买入印花税 + 过户费
+            卖出  cash += 成交额 − 佣金 − 卖出印花税 − 过户费
+        """
         nonlocal cash, shares, avg_cost, last_buy_date, total_cost
+        nonlocal total_commission, total_stamp, total_transfer, total_slippage
         o = opens[i]
         date_str = dates[i].strftime("%Y-%m-%d")
         unit = float(rules.min_trade_unit)
@@ -134,16 +151,32 @@ def run_event_backtest(
             qty = delta if unit == 0 else math.floor(delta / unit) * unit
             if qty <= 0:
                 return
-            # 现金约束：含成本预留的可负担数量（防止因手续费/滑点导致现金穿仓）
-            affordable = cash / (price_eff * (1 + rules.commission_rate + rules.stamp_duty_buy))
+            # 现金约束：可负担数量须覆盖成交价 + 费率 + 单笔最低佣金，
+            # 否则「万 2.5 + 最低 5 元」口径下小资金买入会现金穿仓。
+            ratio = 1.0 + rules.commission_rate + rules.transfer_fee_rate + rules.stamp_tax_rate_buy
+            affordable = cash / (price_eff * ratio)
+            if rules.min_commission > 0:
+                affordable = min(
+                    affordable,
+                    max(0.0, (cash - rules.min_commission) / (price_eff * ratio)),
+                )
             qty = min(qty, affordable if unit == 0 else math.floor(affordable / unit) * unit)
             if qty <= 0:
                 return
             amount = qty * price_eff
-            cost = max(amount * rules.commission_rate, rules.commission_min) \
-                + amount * rules.stamp_duty_buy
-            cash -= amount + cost
-            total_cost += cost
+            commission = max(amount * rules.commission_rate, rules.min_commission)
+            stamp_tax = amount * rules.stamp_tax_rate_buy
+            transfer = amount * rules.transfer_fee_rate
+            slippage_cost = qty * abs(price_eff - o)
+            fee = commission + stamp_tax + transfer
+            if amount + fee - cash > 1e-6:  # 兜底：取整/浮点误差导致的最后一笔超出
+                return
+            cash -= amount + fee
+            total_cost += fee + slippage_cost
+            total_commission += commission
+            total_stamp += stamp_tax
+            total_transfer += transfer
+            total_slippage += slippage_cost
             if shares < 0:  # 平空：已实现盈亏 = (开空均价 - 平空价) × 数量
                 pnl = (avg_cost - price_eff) * qty
                 new_shares = shares + qty
@@ -155,8 +188,11 @@ def run_event_backtest(
             shares += qty
             trades.append({
                 "date": date_str, "side": "buy", "shares": qty,
-                "price": round(price_eff, 6), "amount": round(amount, 2),
-                "cost": round(cost, 2), "pnl": round(pnl, 2),
+                "price_raw": round(o, 6), "price": round(price_eff, 6),
+                "amount": round(amount, 2), "cost": round(fee, 2),
+                "commission": round(commission, 2), "stamp_tax": round(stamp_tax, 2),
+                "transfer_fee": round(transfer, 2), "slippage_cost": round(slippage_cost, 2),
+                "pnl": round(pnl, 2),
                 "position_after": shares,
             })
         else:
@@ -173,10 +209,17 @@ def run_event_backtest(
                 if qty <= 0:
                     return
             amount = qty * price_eff
-            cost = max(amount * rules.commission_rate, rules.commission_min) \
-                + amount * rules.stamp_duty_sell
-            cash += amount - cost
-            total_cost += cost
+            commission = max(amount * rules.commission_rate, rules.min_commission)
+            stamp_tax = amount * rules.stamp_tax_rate
+            transfer = amount * rules.transfer_fee_rate
+            slippage_cost = qty * abs(price_eff - o)
+            fee = commission + stamp_tax + transfer
+            cash += amount - fee
+            total_cost += fee + slippage_cost
+            total_commission += commission
+            total_stamp += stamp_tax
+            total_transfer += transfer
+            total_slippage += slippage_cost
             if shares > 0:  # 卖出多头：已实现盈亏 = (卖价 - 持仓均价) × 数量
                 pnl = (price_eff - avg_cost) * qty
                 new_shares = shares - qty
@@ -187,8 +230,11 @@ def run_event_backtest(
             shares -= qty
             trades.append({
                 "date": date_str, "side": "sell", "shares": qty,
-                "price": round(price_eff, 6), "amount": round(amount, 2),
-                "cost": round(cost, 2), "pnl": round(pnl, 2),
+                "price_raw": round(o, 6), "price": round(price_eff, 6),
+                "amount": round(amount, 2), "cost": round(fee, 2),
+                "commission": round(commission, 2), "stamp_tax": round(stamp_tax, 2),
+                "transfer_fee": round(transfer, 2), "slippage_cost": round(slippage_cost, 2),
+                "pnl": round(pnl, 2),
                 "position_after": shares,
             })
 
@@ -248,12 +294,20 @@ def run_event_backtest(
                     _execute(delta, i)
 
         # 逐日记账：停牌/未交易日净值照常记录（持仓以收盘价估值）
-        nav_list.append(cash + shares * closes[i])
+        nav_net = cash + shares * closes[i]
+        nav_list.append(nav_net)
+        cum_cost_list.append(total_cost)
+        # 毛净值：把已发生成本加回（成交序列不变的反事实），用于 gross/net 分离
+        gross_nav_list.append(nav_net + total_cost)
 
     # ---- 样本内/外切分与指标 ----
     nav = pd.Series(nav_list, index=pd.DatetimeIndex(dates[1:]), name="nav")
+    gross_nav = pd.Series(gross_nav_list, index=nav.index, name="gross_nav")
+    cum_cost = pd.Series(cum_cost_list, index=nav.index, name="cum_cost")
     split_idx = max(1, int(len(nav) * train_ratio))
     out_sample_start = nav.index[split_idx].strftime("%Y-%m-%d")
+    cost_in = float(cum_cost.iloc[split_idx - 1])
+    cost_out = float(cum_cost.iloc[-1] - cum_cost.iloc[split_idx - 1])
 
     # 胜率以「卖出/平仓」笔为样本（买入开仓笔的 pnl 恒为 0，不参与统计）；
     # n_trades 则统计全部成交（买+卖），避免买入持有到末期被误报为零成交。
@@ -265,13 +319,16 @@ def run_event_backtest(
 
     metrics = {
         "overall": compute_metrics(
-            nav, [t["pnl"] for t in sell_trades], periods_per_year, n_trades=len(trades)
+            nav, [t["pnl"] for t in sell_trades], periods_per_year, n_trades=len(trades),
+            gross_nav=gross_nav, period_cost=float(cum_cost.iloc[-1]),
         ),
         "in_sample": compute_metrics(
-            nav.iloc[:split_idx], pnl_in, periods_per_year, n_trades=n_trades_in
+            nav.iloc[:split_idx], pnl_in, periods_per_year, n_trades=n_trades_in,
+            gross_nav=gross_nav.iloc[:split_idx], period_cost=cost_in,
         ),
         "out_sample": compute_metrics(
-            nav.iloc[split_idx:], pnl_out, periods_per_year, n_trades=n_trades_out
+            nav.iloc[split_idx:], pnl_out, periods_per_year, n_trades=n_trades_out,
+            gross_nav=gross_nav.iloc[split_idx:], period_cost=cost_out,
         ),
     }
 
@@ -281,11 +338,19 @@ def run_event_backtest(
         "initial_capital": float(initial_capital),
         "final_equity": float(nav.iloc[-1]),
         "total_cost": round(total_cost, 2),
+        "cost_breakdown": {
+            "commission": round(total_commission, 2),
+            "stamp_tax": round(total_stamp, 2),
+            "transfer_fee": round(total_transfer, 2),
+            "slippage": round(total_slippage, 2),
+            "total": round(total_cost, 2),
+        },
         "out_sample_start": out_sample_start,
         "signal_nonzero_days": n_signal_days,
         "equity_curve": {
             "dates": [d.strftime("%Y-%m-%d") for d in nav.index],
             "nav": [round(float(v), 6) for v in nav.to_numpy()],
+            "gross_nav": [round(float(v), 6) for v in gross_nav.to_numpy()],
         },
         "trades": trades,
         "metrics": metrics,

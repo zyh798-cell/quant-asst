@@ -7,9 +7,12 @@ import dataclasses
 import pytest
 
 from backtest.market_rules import (
-    DEFAULT_RULES,
+    CN_A_SHARE_2026_RULES,
+    CN_STOCK_LEGACY_RULES,
     CN_STOCK_RULES,
+    DEFAULT_RULES,
     MarketRules,
+    get_cost_preset,
     get_rules,
 )
 from core.markets import Market
@@ -28,15 +31,85 @@ def test_get_rules_accepts_str() -> None:
         get_rules("jp_stock")
 
 
-def test_cn_stock_constraints() -> None:
-    """A 股必须满足硬约束 5 的核心交易约束：T+1、涨跌停、停牌感知、双边 0.15% 成本。"""
-    r = CN_STOCK_RULES
+def test_cn_stock_legacy_constraints() -> None:
+    """旧「双边各 0.15% 总口径」用户规格：显式走 legacy_bundled 预设后断言。
+
+    归类说明（Step T1）：本用例测的是**旧规格本身**（历史打包口径），因此不改为
+    新默认值，而是显式锁定 legacy 预设，保证历史口径可复现。
+    「历史打包口径，具体构成已不可考」——分项全部为 0，仅由 commission_rate 承载。
+    """
+    r = CN_STOCK_LEGACY_RULES
     assert r.t_plus_1 is True
     assert r.has_price_limit is True
     assert r.suspend_aware is True
-    assert r.commission_rate == 0.0015   # 用户规格：双边各 0.15% 总口径
-    assert r.slippage_rate == 0.001
-    assert r.min_trade_unit == 100       # 一手 100 股
+    assert r.commission_rate == 0.0015      # 历史打包口径：双边各 0.15%
+    assert r.min_commission == 0.0          # 旧实现无最低佣金
+    assert r.stamp_tax_rate == 0.0          # 印花税已并入打包口径
+    assert r.stamp_tax_rate_buy == 0.0
+    assert r.transfer_fee_rate == 0.0       # 旧实现无过户费
+    assert r.slippage_bps == 10             # 0.1% 滑点
+    assert r.min_trade_unit == 100          # 一手 100 股
+
+
+def test_cn_stock_2026_defaults() -> None:
+    """A 股当前默认规则 = ``cn_a_share_2026`` 预设（佣金万 2.5 + 最低 5 元等）。"""
+    r = CN_STOCK_RULES
+    assert r is CN_A_SHARE_2026_RULES
+    assert get_rules(Market.CN_STOCK) is r
+    assert r.commission_rate == 0.00025     # 万 2.5，双边
+    assert r.min_commission == 5.0          # 单笔最低 5 元
+    assert r.stamp_tax_rate == 0.0005       # 印花税 0.05%，仅卖出
+    assert r.stamp_tax_rate_buy == 0.0
+    assert r.transfer_fee_rate == 0.00001   # 过户费 0.001%，双边
+    assert r.slippage_bps == 5              # 5bps
+    assert r.slippage_rate == 0.0005
+
+
+def test_cost_presets_are_named_and_isolated() -> None:
+    """命名预设可显式选取；返回值是副本，改写不影响注册表与其他市场。"""
+    preset = get_cost_preset("legacy_bundled")
+    assert preset["commission_rate"] == 0.0015
+    preset["commission_rate"] = 0.0
+    assert get_cost_preset("legacy_bundled")["commission_rate"] == 0.0015
+
+    # 预设只覆盖成本字段，其余市场规则（T+1/涨跌停/整手）保持不变
+    switched = CN_STOCK_RULES.with_cost_preset("legacy_bundled")
+    assert switched.commission_rate == 0.0015
+    assert switched.t_plus_1 is True and switched.min_trade_unit == 100
+    assert CN_STOCK_RULES.commission_rate == 0.00025  # 原实例未被污染
+
+    with pytest.raises(ValueError, match="未知成本预设"):
+        get_cost_preset("not_a_preset")
+
+
+def test_negative_rate_rejected() -> None:
+    """fail-closed：负费率 / 负滑点直接报错，不静默夹取。"""
+    with pytest.raises(ValueError, match="不得为负"):
+        CN_STOCK_RULES.with_overrides(commission_rate=-0.001)
+    with pytest.raises(ValueError, match="不得为负"):
+        CN_STOCK_RULES.with_overrides(slippage_bps=-5)
+
+
+def test_load_migrates_legacy_keys() -> None:
+    """旧字段名（commission_min / stamp_duty_* / slippage_rate）迁移到现行分项。"""
+    legacy = {
+        "market": "cn_stock",
+        "t_plus_1": True,
+        "has_price_limit": True,
+        "default_limit_pct": 0.10,
+        "commission_rate": 0.0015,
+        "commission_min": 0.0,
+        "stamp_duty_sell": 0.0,
+        "stamp_duty_buy": 0.0,
+        "slippage_rate": 0.001,
+        "min_trade_unit": 100,
+    }
+    rules = MarketRules.load(legacy)
+    assert rules.min_commission == 0.0
+    assert rules.stamp_tax_rate == 0.0
+    assert rules.stamp_tax_rate_buy == 0.0
+    assert rules.slippage_bps == 10
+    assert rules == CN_STOCK_LEGACY_RULES
 
 
 def test_futures_leverage() -> None:

@@ -42,12 +42,19 @@ def test_win_rate() -> None:
 
 
 def test_compute_metrics_shape() -> None:
-    """compute_metrics 输出与 BacktestMetrics 字段对齐。"""
+    """compute_metrics 输出与 BacktestMetrics 字段对齐（含 Step T1 毛净口径字段）。"""
     m = compute_metrics(_nav([100, 101, 102, 101.5]), [10.0, -5.0])
-    expected_keys = {"total_return", "annual_return", "max_drawdown", "sharpe", "win_rate", "n_trades", "n_days"}
+    expected_keys = {
+        "total_return", "net_total_return", "gross_total_return", "total_cost",
+        "annual_return", "max_drawdown", "sharpe", "win_rate", "n_trades", "n_days",
+    }
     assert expected_keys == set(m.keys())
     assert m["n_trades"] == 2
     assert m["n_days"] == 4
+    # 未提供毛净值序列时毛口径为 None（不臆造），成本缺省为 0
+    assert m["gross_total_return"] is None
+    assert m["total_cost"] == 0.0
+    assert m["net_total_return"] == m["total_return"]
 
 
 def test_compute_metrics_explicit_n_trades() -> None:

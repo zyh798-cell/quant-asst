@@ -122,9 +122,21 @@ class HypothesisSpec(StrictModel):
 
 
 class BacktestMetrics(StrictModel):
-    """单一区间的绩效指标（由 backtest.metrics 计算并落盘，禁止 Agent 自造）。"""
+    """单一区间的绩效指标（由 backtest.metrics 计算并落盘，禁止 Agent 自造）。
 
-    total_return: float = Field(description="区间总收益率，如 0.1234 表示 +12.34%")
+    毛/净口径分离（Step T1）：``total_return`` 与 ``net_total_return`` 均为净口径
+    （已扣交易成本，语义与历史版本一致）；``gross_total_return`` 为不含交易成本的
+    毛口径，仅在引擎提供毛净值序列时才有值。
+    """
+
+    total_return: float = Field(description="区间总收益率（净，已扣交易成本），如 0.1234 表示 +12.34%")
+    net_total_return: float | None = Field(
+        default=None, description="净收益率（与 total_return 同值，显式命名以区分毛口径）"
+    )
+    gross_total_return: float | None = Field(
+        default=None, description="毛收益率（不含佣金/印花税/过户费/滑点），无法计算时为 null"
+    )
+    total_cost: float = Field(default=0.0, description="该区间交易成本合计（佣金+印花税+过户费+滑点）")
     annual_return: float | None = Field(default=None, description="年化收益率（按自然日推算）")
     max_drawdown: float = Field(description="最大回撤（负值，如 -0.25 表示最大回撤 25%）")
     sharpe: float | None = Field(default=None, description="夏普比率（无风险利率 0）")
@@ -142,7 +154,11 @@ class BacktestResult(StrictModel):
     period_end: str = Field(description="回测结束日 YYYY-MM-DD")
     initial_capital: float = Field(description="初始资金")
     final_equity: float = Field(description="期末净值（现金+持仓市值）")
-    total_cost: float = Field(description="累计交易成本（佣金+印花税+滑点）")
+    total_cost: float = Field(description="累计交易成本（佣金+印花税+过户费+滑点）")
+    cost_breakdown: dict = Field(
+        default_factory=dict,
+        description="成本分项（commission / stamp_tax / transfer_fee / slippage / total）",
+    )
     out_sample_start: str = Field(description="样本外区间起始日（硬约束 5）")
     overall: BacktestMetrics = Field(description="全区间指标")
     in_sample: BacktestMetrics = Field(description="样本内指标")

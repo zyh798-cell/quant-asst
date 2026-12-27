@@ -59,6 +59,19 @@ def _esc(text: str) -> str:
     return html.escape(str(text))
 
 
+def _cost_breakdown_text(breakdown: dict, lang: str) -> str:
+    """成本分项文本：佣金 / 印花税 / 过户费 / 滑点（缺项显示 N/A，不静默省略）。"""
+    if not breakdown:
+        return t("common.na", lang)
+    parts = [
+        f'{t("html.cost.commission", lang)} {_fmt(breakdown.get("commission"))}',
+        f'{t("html.cost.stamp_tax", lang)} {_fmt(breakdown.get("stamp_tax"))}',
+        f'{t("html.cost.transfer_fee", lang)} {_fmt(breakdown.get("transfer_fee"))}',
+        f'{t("html.cost.slippage", lang)} {_fmt(breakdown.get("slippage"))}',
+    ]
+    return " · ".join(parts)
+
+
 def _safe_ticker(ticker: str) -> str:
     return (ticker or "unknown").replace(":", "_").replace("/", "_")
 
@@ -168,8 +181,12 @@ def _build_drawdown_curve(equity: dict, lang: str) -> Any:
 def _metrics_table(backtest: dict, lang: str) -> str:
     """风险指标汇总面板：夏普/最大回撤/胜率/盈亏比等。"""
     ov = backtest.get("overall", {})
+    cb = backtest.get("cost_breakdown") or {}
     rows = [
         (t("html.metric.total_return", lang), _pct(ov.get("total_return"))),
+        (t("html.metric.gross_total_return", lang), _pct(ov.get("gross_total_return"))),
+        (t("html.metric.net_total_return", lang),
+         _pct(ov.get("net_total_return", ov.get("total_return")))),
         (t("html.metric.annual_return", lang), _pct(ov.get("annual_return"))),
         (t("html.metric.max_drawdown", lang), _pct(ov.get("max_drawdown"))),
         (t("html.metric.sharpe", lang), _fmt(ov.get("sharpe"))),
@@ -179,6 +196,7 @@ def _metrics_table(backtest: dict, lang: str) -> str:
         (t("html.metric.initial_capital", lang), _fmt(backtest.get("initial_capital"))),
         (t("html.metric.final_equity", lang), _fmt(backtest.get("final_equity"))),
         (t("html.metric.total_cost", lang), _fmt(backtest.get("total_cost"))),
+        (t("html.metric.cost_breakdown", lang), _cost_breakdown_text(cb, lang)),
         (t("html.metric.out_sample_start", lang), str(backtest.get("out_sample_start", "N/A"))),
     ]
     trs = "\n".join(f"<tr><td>{k}</td><td>{html.escape(str(v))}</td></tr>" for k, v in rows)

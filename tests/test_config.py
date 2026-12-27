@@ -16,9 +16,14 @@ def test_env_prefix_override(monkeypatch) -> None:
 
 
 def test_default_values(test_settings: Settings) -> None:
-    """默认值符合规格：双边 0.15% 成本、0.1% 滑点、样本外 30%。"""
-    assert test_settings.trade_cost_rate == 0.0015  # 用户规格：双边 0.15%
-    assert test_settings.slippage_rate == 0.001
+    """默认值符合当前规格：佣金万 2.5（cn_a_share_2026 口径）、滑点 5bps、样本外 30%。
+
+    归类说明（Step T1）：本用例测的是**新默认配置**（Settings 是全局配置对象），
+    因此按 ``cn_a_share_2026`` 预设更新断言；旧「双边 0.15% 打包口径」由
+    ``tests/test_market_rules.py::test_cn_stock_legacy_constraints`` 显式锁定。
+    """
+    assert test_settings.trade_cost_rate == 0.00025  # 佣金万 2.5（分项见 MarketRules）
+    assert test_settings.slippage_rate == 0.0005    # 滑点 5bps
     assert test_settings.train_test_split == 0.7    # 样本外区间 30%（硬约束 5）
     assert test_settings.llm_max_retries == 1       # 硬约束 2
     assert test_settings.sandbox_network_disabled is True  # 硬约束 3

@@ -88,7 +88,7 @@ def test_costs_are_charged() -> None:
 
 def test_commission_min_applies() -> None:
     """最低佣金生效：极小成交额时佣金不低于下限。"""
-    rules = US_STOCK_RULES.with_overrides(commission_min=5.0)
+    rules = US_STOCK_RULES.with_overrides(min_commission=5.0)
     prices = [10, 10, 10, 10, 10, 11, 11, 11, 11, 11]
     df = make_ohlcv(prices)
     result = run_event_backtest(df, flat_strategy(10.5), rules, initial_capital=1_000)

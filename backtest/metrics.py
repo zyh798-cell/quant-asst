@@ -60,19 +60,33 @@ def compute_metrics(
     trades_pnl: list[float],
     periods_per_year: int = 252,
     n_trades: int | None = None,
+    gross_nav: pd.Series | None = None,
+    period_cost: float = 0.0,
 ) -> dict[str, float | int | None]:
     """一次性计算全组指标，输出与 core.schemas.BacktestMetrics 字段对齐。
 
     Args:
-        nav: 净值序列。
+        nav: 净值序列（**净口径**：已扣佣金/印花税/过户费/滑点）。
         trades_pnl: **平仓（卖出）笔**的已实现盈亏，用于胜率统计。
         periods_per_year: 年化因子。
         n_trades: 成交总笔数（买+卖）；缺省回退为 ``len(trades_pnl)``。
             显式传入是为了让 ``n_trades`` 表示「成交笔数」而非「平仓笔数」——
             买入后持有到区间结束的策略不应被误报为零成交。
+        gross_nav: 毛净值序列（与 ``nav`` 同成交序列、不含交易成本）；缺省 None
+            表示无法计算毛口径（此时 ``gross_total_return`` 为 None）。
+        period_cost: 该区间内发生的成本合计（佣金 + 印花税 + 过户费 + 滑点）。
+
+    Returns:
+        ``total_return`` / ``net_total_return`` 为净口径（两者同值，净收益率显式命名），
+        ``gross_total_return`` 为毛口径，``total_cost`` 为该区间成本合计。
+        净口径字段语义与历史版本完全一致，未被替换。
     """
+    net_return = total_return(nav)
     return {
-        "total_return": total_return(nav),
+        "total_return": net_return,
+        "net_total_return": net_return,
+        "gross_total_return": None if gross_nav is None else total_return(gross_nav),
+        "total_cost": float(period_cost),
         "annual_return": annual_return(nav),
         "max_drawdown": max_drawdown(nav),
         "sharpe": sharpe(nav, periods_per_year),

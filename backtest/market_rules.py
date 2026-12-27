@@ -1,14 +1,37 @@
-"""多市场交易规则与成本模型（Step 1 定骨架，Step 2 接入回测引擎）。
+"""多市场交易规则与成本模型（Step 1 定骨架，Step T1 拆为显式分项成本）。
 
 硬约束 5 在 A 股上的完整落地：滑点、手续费、涨跌停、停牌、T+1、样本外区间。
-其他市场按各自真实规则参数化（数字为默认近似值，Step 2 起可按品种覆盖）：
+其他市场按各自真实规则参数化（数字为默认近似值，可按品种覆盖）：
 
 - **A股**：T+1；涨跌停 ±10%（创业板/科创板 ±20% 以数据层 limit_up/down 精确价为准）；
-  用户规格成本：双边各 0.15% 总口径 + 0.1% 滑点；停牌期间禁止成交。
+  成本见下方双轨预设；停牌期间禁止成交。
 - **美股**：T+0；无涨跌停；佣金与 SEC/TAF 费用近似为费率；可做空。
 - **港股**（中国香港市场）：T+0；无涨跌停；印花税买卖双方各 0.1%。
 - **期货**：T+0；保证金制度（杠杆）；按品种涨跌停；双边手续费。
 - **加密货币**：7x24；T+0；无涨跌停；maker/taker 费率近似；无停牌概念。
+
+成本模型（Step T1，显式分项、全部可配置）：
+    ``commission_rate``  佣金费率（双边，占成交额）
+    ``min_commission``   单笔最低佣金（A 股 5 元；0 表示不设下限）
+    ``stamp_tax_rate``   印花税（卖出单边）
+    ``stamp_tax_rate_buy`` 印花税（买入；A 股为 0，港股双边各 0.1%）
+    ``transfer_fee_rate`` 过户费（双边，A 股 0.001%）
+    ``slippage_bps``     滑点（bps，1bp = 0.01%），作用于成交价：买上偏、卖下偏
+
+成交计价（引擎按此执行）：
+    买入现金减少 = 成交额 + 佣金 + 买入印花税 + 过户费
+    卖出现金增加 = 成交额 - 佣金 - 卖出印花税 - 过户费
+
+⚠️ 费率说明：本模块默认值是对 A 股市场常见费率的**默认假设**，用于回测研究，
+不构成任何投资建议。实际费率以券商/交易所公布为准；历史区间的适用费率
+（如印花税下调、佣金战）与当前默认值可能不同，长区间回测须自行评估。
+
+双轨预设（Step T1 裁定）：
+- ``cn_a_share_2026``：当前默认，佣金万 2.5 双边 + 最低 5 元、印花税 0.05% 仅卖出、
+  过户费 0.001% 双边、滑点 5bps；
+- ``legacy_bundled``：历史打包口径，``commission_rate=0.0015`` 且各项分项为 0、
+  滑点 10bps。**历史打包口径，具体构成已不可考** —— 保持其资金计算逻辑与旧实现
+  逐位一致，不重新解释为"纯佣金"。
 
 统一 OHLCV Parquet 约定（数据层产出）：``date/open/high/low/close/volume/amount/
 suspended/limit_up/limit_down``，其中 ``limit_up/limit_down`` 为 None 表示该市场
@@ -22,6 +45,16 @@ from typing import Any
 
 from core.markets import Market
 
+#: 旧版 MarketRules 字段名 → 现行分项字段名（load 时迁移，兼容历史 result/spec）
+_LEGACY_KEY_MAP: dict[str, str] = {
+    "commission_min": "min_commission",
+    "stamp_duty_sell": "stamp_tax_rate",
+    "stamp_duty_buy": "stamp_tax_rate_buy",
+}
+
+#: 旧版滑点字段（占成交价小数）→ 现行 bps 字段
+_LEGACY_SLIPPAGE_KEY = "slippage_rate"
+
 
 @dataclass(frozen=True)
 class MarketRules:
@@ -29,50 +62,146 @@ class MarketRules:
 
     注意：本模块刻意不依赖 pydantic —— backtest 包需在 Docker 沙箱内
     随引擎一起运行，沙箱镜像只装纯计算依赖（numpy/pandas/pyarrow）。
+
+    成本字段默认值与旧实现（打包口径）等价，确保未显式配置的路径行为不变；
+    A 股新默认见 :data:`CN_STOCK_RULES`（= ``cn_a_share_2026`` 预设）。
     """
 
     market: str = ""                      # Market 枚举值（字符串，兼容 str/枚举两种传参）
     t_plus_1: bool = False                # 买入当日不可卖出
     has_price_limit: bool = False         # 是否存在涨跌停机制
     default_limit_pct: float | None = None  # 默认涨跌停幅度（如 0.10 = ±10%）；精确价以数据层为准
-    commission_rate: float = 0.0003       # 单边佣金费率（占成交额）
-    commission_min: float = 0.0           # 单笔最低佣金（如 A 股 5 元）
-    stamp_duty_buy: float = 0.0           # 买入印花税
-    stamp_duty_sell: float = 0.0          # 卖出印花税
-    slippage_rate: float = 0.001          # 滑点（占成交价）
+    # ---- 成本模型（显式分项，全部可配置；费率以券商/交易所实际为准）----
+    commission_rate: float = 0.0003       # 佣金费率（双边，占成交额）
+    min_commission: float = 0.0           # 单笔最低佣金（A 股 5 元；0 = 不设下限）
+    stamp_tax_rate: float = 0.0           # 印花税：卖出单边
+    stamp_tax_rate_buy: float = 0.0       # 印花税：买入（A 股 0；港股双边）
+    transfer_fee_rate: float = 0.0        # 过户费（双边，A 股 0.001%）
+    slippage_bps: int = 10                # 滑点（bps，1bp=0.01%）：买上偏 / 卖下偏
     allow_short: bool = False             # 是否允许做空
     margin_rate: float = 1.0              # 保证金比例（期货 < 1 表示杠杆）
     suspend_aware: bool = True            # 停牌期间禁止成交
     min_trade_unit: float = 1.0           # 最小交易单位：A 股 100（股），期货 1（手），加密 0 表示允许小数
 
+    def __post_init__(self) -> None:
+        """fail-closed 校验：负费率/负滑点一律报错，不做静默夹取。"""
+        for name in (
+            "commission_rate",
+            "min_commission",
+            "stamp_tax_rate",
+            "stamp_tax_rate_buy",
+            "transfer_fee_rate",
+            "slippage_bps",
+            "margin_rate",
+        ):
+            value = getattr(self, name)
+            if value is None or value < 0:
+                raise ValueError(f"交易规则字段 {name} 不得为负：{value!r}")
+        if self.slippage_bps >= 10_000:
+            raise ValueError(f"滑点不得达到 100%（slippage_bps={self.slippage_bps}）")
+
+    @property
+    def slippage_rate(self) -> float:
+        """滑点占成交价的小数比例（由 bps 换算，供引擎与报告使用）。"""
+        return self.slippage_bps / 10_000.0
+
     def dump(self) -> dict[str, Any]:
-        """序列化为纯字典（JSON 兼容，供 result.json / trajectory 落盘）。"""
-        return asdict(self)
+        """序列化为纯字典（JSON 兼容，供 result.json / trajectory 落盘）。
+
+        同时写入 ``slippage_rate`` 派生字段，便于旧版读取方（含历史归档）
+        仍能拿到小数口径的滑点。
+        """
+        data = asdict(self)
+        data["slippage_rate"] = self.slippage_rate
+        return data
 
     @classmethod
-    def load(cls, data: dict[str, Any]) -> "MarketRules":
-        """从字典重建规则（沙箱 runner 反序列化用），忽略未知键。"""
-        known = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in data.items() if k in known})
+    def load(cls, data: dict[str, Any]) -> MarketRules:
+        """从字典重建规则（沙箱 runner 反序列化用），忽略未知键。
 
-    def with_overrides(self, **overrides: Any) -> "MarketRules":
+        兼容旧版字段名（``commission_min`` / ``stamp_duty_*`` / ``slippage_rate``），
+        避免历史 spec/result 反序列化后成本静默归零。
+        """
+        known = {f.name for f in fields(cls)}
+        payload: dict[str, Any] = {}
+        for key, value in data.items():
+            if key in known:
+                payload[key] = value
+            elif key in _LEGACY_KEY_MAP:
+                payload.setdefault(_LEGACY_KEY_MAP[key], value)
+        if "slippage_bps" not in payload and _LEGACY_SLIPPAGE_KEY in data:
+            payload["slippage_bps"] = round(float(data[_LEGACY_SLIPPAGE_KEY]) * 10_000)
+        return cls(**payload)
+
+    def with_overrides(self, **overrides: Any) -> MarketRules:
         """按品种覆盖个别参数（如科创板涨跌停 20%），返回新实例。"""
         return replace(self, **overrides)
+
+    def with_cost_preset(self, name: str) -> MarketRules:
+        """套用命名成本预设（:func:`get_cost_preset`），其余规则继承自身。"""
+        return replace(self, **get_cost_preset(name))
+
+
+# ---- 成本预设（Step T1：双轨，旧口径不删除、不重新解释）----
+
+#: ``cn_a_share_2026``：A 股当前默认假设（非投资建议，以券商实际为准）
+CN_A_SHARE_2026_COSTS: dict[str, float] = {
+    "commission_rate": 0.00025,   # 万 2.5，双边
+    "min_commission": 5.0,        # 单笔最低 5 元
+    "stamp_tax_rate": 0.0005,     # 印花税 0.05%，仅卖出
+    "stamp_tax_rate_buy": 0.0,    # 买入不征
+    "transfer_fee_rate": 0.00001,  # 过户费 0.001%，双边
+    "slippage_bps": 5,            # 滑点 5bps
+}
+
+#: ``legacy_bundled``：历史打包口径（双边各 0.15% 总口径 + 10bps 滑点）。
+#: 历史打包口径，具体构成已不可考 —— 分项全部置 0，仅由 commission_rate 承载，
+#: 以逐位复现旧实现的资金计算（max(amount*0.0015, 0) + 0）。
+LEGACY_BUNDLED_COSTS: dict[str, float] = {
+    "commission_rate": 0.0015,
+    "min_commission": 0.0,
+    "stamp_tax_rate": 0.0,
+    "stamp_tax_rate_buy": 0.0,
+    "transfer_fee_rate": 0.0,
+    "slippage_bps": 10,
+}
+
+#: 命名成本预设注册表（可按品种组合使用）
+COST_PRESETS: dict[str, dict[str, float]] = {
+    "cn_a_share_2026": CN_A_SHARE_2026_COSTS,
+    "legacy_bundled": LEGACY_BUNDLED_COSTS,
+}
+
+
+def get_cost_preset(name: str) -> dict[str, float]:
+    """取命名成本预设（返回副本，防止调用方改写注册表）。"""
+    if name not in COST_PRESETS:
+        raise ValueError(f"未知成本预设：{name!r}，支持：{sorted(COST_PRESETS)}")
+    return dict(COST_PRESETS[name])
 
 
 # ---- 各市场默认规则 ----
 
-#: A股 —— 双边各 0.15% 总成本（用户规格）+ 0.1% 滑点；印花税已并入总口径，避免重复计费
-CN_STOCK_RULES = MarketRules(
+#: A股 —— 2026 默认假设（佣金万 2.5 + 最低 5 元、印花税仅卖出 0.05%、过户费双边、滑点 5bps）
+CN_A_SHARE_2026_RULES = MarketRules(
     market=Market.CN_STOCK,
     t_plus_1=True,
     has_price_limit=True,
     default_limit_pct=0.10,
-    commission_rate=0.0015,
-    commission_min=0.0,
-    slippage_rate=0.001,
     min_trade_unit=100,       # 一手 = 100 股
-)
+).with_cost_preset("cn_a_share_2026")
+
+#: A股 —— 历史打包口径（旧「双边各 0.15% 总口径」用户规格），仅供历史复现
+CN_STOCK_LEGACY_RULES = MarketRules(
+    market=Market.CN_STOCK,
+    t_plus_1=True,
+    has_price_limit=True,
+    default_limit_pct=0.10,
+    min_trade_unit=100,
+).with_cost_preset("legacy_bundled")
+
+#: A股 当前默认规则（= cn_a_share_2026 预设）
+CN_STOCK_RULES = CN_A_SHARE_2026_RULES
 
 #: 美股 —— T+0、无涨跌停、可做空
 US_STOCK_RULES = MarketRules(
@@ -80,20 +209,20 @@ US_STOCK_RULES = MarketRules(
     t_plus_1=False,
     has_price_limit=False,
     commission_rate=0.0005,   # 佣金 + SEC/TAF 近似
-    slippage_rate=0.0005,
+    slippage_bps=5,
     allow_short=True,
     suspend_aware=False,
 )
 
-#: 港股 —— T+0、无涨跌停、印花税双边各 0.1%
+#: 港股 —— T+0、无涨跌停、印花税买卖双方各 0.1%
 HK_STOCK_RULES = MarketRules(
     market=Market.HK_STOCK,
     t_plus_1=False,
     has_price_limit=False,
     commission_rate=0.0003,
-    stamp_duty_buy=0.001,
-    stamp_duty_sell=0.001,
-    slippage_rate=0.001,
+    stamp_tax_rate=0.001,      # 卖出
+    stamp_tax_rate_buy=0.001,  # 买入
+    slippage_bps=10,
 )
 
 #: 期货 —— T+0、保证金杠杆、按品种涨跌停
@@ -113,7 +242,7 @@ CRYPTO_RULES = MarketRules(
     t_plus_1=False,
     has_price_limit=False,
     commission_rate=0.001,
-    slippage_rate=0.0005,
+    slippage_bps=5,
     allow_short=True,
     suspend_aware=False,
     min_trade_unit=0.0,       # 0 = 允许任意小数仓位
