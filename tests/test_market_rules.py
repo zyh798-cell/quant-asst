@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import dataclasses
+import warnings
 
 import pytest
 
+from backtest import market_rules
 from backtest.market_rules import (
     CN_A_SHARE_2026_RULES,
     CN_STOCK_LEGACY_RULES,
     CN_STOCK_RULES,
     DEFAULT_RULES,
+    US_STOCK_RULES,
     MarketRules,
     get_cost_preset,
     get_rules,
+    resolve_cost_preset_from_env,
 )
 from core.markets import Market
 
@@ -147,3 +151,90 @@ def test_dump_load_roundtrip() -> None:
     assert data["market"] == "cn_stock"
     data["unknown_field"] = 1  # 模拟旧版本字段
     assert MarketRules.load(data) == CN_STOCK_RULES
+
+
+# ---------------------------------------------------------------------------
+# 旧环境变量兼容（Step T1.1）
+# ---------------------------------------------------------------------------
+
+def _reset_legacy_env_warning(monkeypatch) -> None:
+    """重置「只告警一次」的进程级标记，保证每个用例都能观察到 warning。"""
+    monkeypatch.setattr(market_rules, "_legacy_env_warned", False)
+
+
+def test_legacy_cost_env_maps_to_legacy_preset(monkeypatch) -> None:
+    """仅设旧变量（A 股）→ 自动切 legacy_bundled 预设并告警一次。"""
+    _reset_legacy_env_warning(monkeypatch)
+    monkeypatch.setenv(market_rules.LEGACY_COST_ENV, "0.0015")
+
+    with pytest.warns(DeprecationWarning, match="已弃用"):
+        rules = get_rules("cn_stock")
+
+    assert rules == CN_STOCK_LEGACY_RULES
+    assert rules.commission_rate == 0.0015
+    assert rules.slippage_bps == 10
+    assert rules.min_commission == 0.0
+
+
+def test_legacy_cost_env_warns_only_once(monkeypatch) -> None:
+    """同一进程内只告警一次，避免逐组合/逐日调用刷屏。"""
+    _reset_legacy_env_warning(monkeypatch)
+    monkeypatch.setenv(market_rules.LEGACY_COST_ENV, "0.0015")
+
+    with pytest.warns(DeprecationWarning):
+        get_rules("cn_stock")
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # 第二次不得再告警
+        assert get_rules("cn_stock").commission_rate == 0.0015
+
+
+def test_explicit_preset_env_overrides_legacy(monkeypatch) -> None:
+    """显式指定预设优先：同时存在旧变量时按预设走，且不告警。"""
+    _reset_legacy_env_warning(monkeypatch)
+    monkeypatch.setenv(market_rules.LEGACY_COST_ENV, "0.0015")
+    monkeypatch.setenv(market_rules.COST_PRESET_ENV, "cn_a_share_2026")
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        rules = get_rules("cn_stock")
+
+    # 显式指定默认预设时返回等价实例（with_cost_preset 产生新对象，语义相同）
+    assert rules == CN_STOCK_RULES
+    assert rules.commission_rate == 0.00025
+
+
+def test_legacy_env_ignored_for_other_markets(monkeypatch) -> None:
+    """旧变量只在 A 股映射；其他市场保持自身默认，不受影响也不告警。"""
+    _reset_legacy_env_warning(monkeypatch)
+    monkeypatch.setenv(market_rules.LEGACY_COST_ENV, "0.0015")
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert get_rules("us_stock") is US_STOCK_RULES
+        assert resolve_cost_preset_from_env("crypto") is None
+
+
+def test_unknown_preset_env_rejected(monkeypatch) -> None:
+    """fail-closed：未知预设名直接报错，不静默回落默认。"""
+    monkeypatch.setenv(market_rules.COST_PRESET_ENV, "not_a_preset")
+    with pytest.raises(ValueError, match="未知成本预设"):
+        get_rules("cn_stock")
+
+
+def test_cost_env_does_not_touch_env_file(monkeypatch) -> None:
+    """兼容逻辑只读环境变量，绝不写 .env（写入会污染用户本地配置）。"""
+    from pathlib import Path
+
+    env_file = Path(".env")
+    if not env_file.exists():
+        pytest.skip("仓库根无 .env，跳过")
+    before = env_file.read_bytes()
+
+    _reset_legacy_env_warning(monkeypatch)
+    monkeypatch.setenv(market_rules.LEGACY_COST_ENV, "0.0015")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        get_rules("cn_stock")
+
+    assert env_file.read_bytes() == before

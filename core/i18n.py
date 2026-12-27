@@ -336,7 +336,12 @@ MESSAGES_ZH: Mapping[str, str] = {
     "html.metrics_col.value": "数值",
     "html.metric.total_return": "区间总收益（净）",
     "html.metric.net_total_return": "净收益率",
-    "html.metric.gross_total_return": "毛收益率",
+    "html.metric.gross_total_return": "毛收益率（反事实）",
+    "html.metric.gross_note": (
+        "毛口径说明：毛收益率为「同一成交序列回补累计成本」的反事实值，"
+        "不代表零费率重新撮合的结果——费率会改变可买数量、整手取整与再平衡节奏，"
+        "因此不能解读为「若不收费的真实收益」。"
+    ),
     "html.metric.annual_return": "年化收益",
     "html.metric.max_drawdown": "最大回撤",
     "html.metric.sharpe": "夏普比率",
@@ -741,7 +746,12 @@ MESSAGES_EN: Mapping[str, str] = {
     "html.metric.final_equity": "Ending equity",
     "html.metric.total_cost": "Cumulative cost",
     "html.metric.net_total_return": "Net return",
-    "html.metric.gross_total_return": "Gross return",
+    "html.metric.gross_total_return": "Gross return (counterfactual)",
+    "html.metric.gross_note": (
+        "Gross note: the gross figure adds cumulative costs back to the same trade "
+        "sequence. It is not a zero-fee re-simulation — rates change affordable size, "
+        "lot rounding and rebalancing, so it is not a 'true' no-cost return."
+    ),
     "html.metric.cost_breakdown": "Cost breakdown",
     "html.cost.commission": "Commission",
     "html.cost.stamp_tax": "Stamp tax",

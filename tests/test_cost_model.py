@@ -1,7 +1,8 @@
-"""交易成本与滑点模型测试（Step T1）。
+"""交易成本与滑点模型测试（Step T1 / T1.1）。
 
 覆盖：最低佣金边界、买卖双边费用方向、印花税仅卖出、滑点方向与原始价保留、
-费率配置覆盖、零费率退化、现金/持仓守恒、成本分项汇总、毛净口径分离，
+费率配置覆盖、零费率退化、现金/持仓守恒、成本分项汇总、毛净口径分离、
+成交级净盈亏（``pnl_net`` 与现金变动一致性、胜率用净口径、空头对称口径），
 以及 legacy 打包口径的资金计算回归（确保分项重构未改变历史行为）。
 
 全部使用合成数据，不依赖网络。
@@ -21,14 +22,20 @@ from backtest.market_rules import CN_STOCK_LEGACY_RULES, CN_STOCK_RULES, CRYPTO_
 
 def make_ohlcv(prices: list[float]) -> pd.DataFrame:
     """构造标准 OHLCV 合成数据（open=close=给定价格，含约定列）。"""
-    n = len(prices)
-    arr = np.asarray(prices, dtype=float)
+    return make_ohlcv_oc(prices, prices)
+
+
+def make_ohlcv_oc(opens: list[float], closes: list[float]) -> pd.DataFrame:
+    """构造 open/close 分离的合成数据（用于「跳空开盘」类撮合场景）。"""
+    n = len(opens)
+    o = np.asarray(opens, dtype=float)
+    c = np.asarray(closes, dtype=float)
     return pd.DataFrame({
         "date": pd.bdate_range("2024-01-01", periods=n),
-        "open": arr,
-        "high": arr * 1.01,
-        "low": arr * 0.99,
-        "close": arr,
+        "open": o,
+        "high": np.maximum(o, c) * 1.01,
+        "low": np.minimum(o, c) * 0.99,
+        "close": c,
         "volume": 1e6,
         "amount": 1e7,
         "suspended": [False] * n,
@@ -197,6 +204,77 @@ def test_cost_breakdown_sums_to_total() -> None:
     parts = cb["commission"] + cb["stamp_tax"] + cb["transfer_fee"] + cb["slippage"]
     assert parts == pytest.approx(cb["total"], abs=0.02)
     assert cb["stamp_tax"] > 0 and cb["transfer_fee"] > 0 and cb["slippage"] > 0
+
+
+# ---------------------------------------------------------------------------
+# 成交级净盈亏（Step T1.1）
+# ---------------------------------------------------------------------------
+
+def test_pnl_net_equals_cash_change_on_full_round_trip() -> None:
+    """完整买卖且无持仓残留：卖出笔净盈亏 = 期末净值 − 初始资金（现金守恒）。"""
+    df = make_ohlcv(_ROUND_TRIP)
+    initial = 100_000.0
+    result = run_event_backtest(df, hold_above(10.5), CN_STOCK_RULES, initial_capital=initial)
+    sell = next(t for t in result["trades"] if t["side"] == "sell")
+
+    assert result["trades"][-1]["position_after"] == 0.0  # 无持仓残留
+    assert sell["pnl_net"] == pytest.approx(result["final_equity"] - initial, abs=0.02)
+
+
+def test_pnl_net_is_below_gross_pnl() -> None:
+    """净盈亏严格小于毛盈亏（explicit 费用已扣除，滑点两边都已含在成交价里）。"""
+    df = make_ohlcv(_ROUND_TRIP)
+    result = run_event_backtest(df, hold_above(10.5), CN_STOCK_RULES, initial_capital=100_000)
+    buy = next(t for t in result["trades"] if t["side"] == "buy")
+    sell = next(t for t in result["trades"] if t["side"] == "sell")
+
+    # 毛盈亏只反映价差；开仓笔两列均为 0（费用资本化进基准）
+    assert buy["pnl"] == 0.0 and buy["pnl_net"] == 0.0
+    assert sell["pnl"] == pytest.approx(
+        (sell["price"] - buy["price"]) * sell["shares"], abs=0.02
+    )
+    assert sell["pnl_net"] < sell["pnl"]
+    # 差额 ≈ 买卖双边 explicit 费用（佣金+过户费；印花税仅卖出）
+    fee_total = buy["cost"] + sell["cost"]
+    assert (sell["pnl"] - sell["pnl_net"]) == pytest.approx(fee_total, abs=0.02)
+
+
+def test_win_rate_uses_net_pnl() -> None:
+    """胜率按净口径：毛盈利但净亏损的一笔必须计为负（旧口径会误计为胜）。"""
+    df = make_ohlcv_oc(
+        opens=[10.0] * 5 + [10.0, 10.0, 10.0, 10.03, 10.03],
+        closes=[10.0] * 4 + [10.2, 10.2, 10.2, 9.8, 9.8, 9.8],
+    )
+    # 旧打包口径（0.15% 双边 + 10bps 滑点）费用更高，便于构造「毛盈净亏」
+    result = run_event_backtest(
+        df, hold_above(10.1), CN_STOCK_LEGACY_RULES, initial_capital=100_000
+    )
+    sell = next(t for t in result["trades"] if t["side"] == "sell")
+    assert sell["pnl"] > 0.0            # 毛口径为正
+    assert sell["pnl_net"] < 0.0        # 净口径为负
+    assert result["metrics"]["overall"]["win_rate"] == 0.0
+
+
+def test_short_round_trip_uses_symmetric_net_fees() -> None:
+    """空头路径费用口径对称：平空笔净盈亏 = 期末净值 − 初始资金，且净 < 毛。"""
+    df = make_ohlcv_oc(
+        opens=[10.0] * 6 + [10.0, 8.5, 8.5, 8.0],
+        closes=[10.0] * 6 + [9.0, 9.0, 9.6, 9.6],
+    )
+
+    def short_on_dip(frame: pd.DataFrame) -> pd.Series:
+        close = frame.set_index("date")["close"]
+        return (close < 9.5).astype(float) * -1
+
+    initial = 100_000.0
+    result = run_event_backtest(
+        df, short_on_dip, CRYPTO_RULES, initial_capital=initial
+    )
+    cover = next(t for t in result["trades"] if t["side"] == "buy")
+    assert cover["position_after"] == 0.0
+    assert cover["pnl"] > 0.0
+    assert cover["pnl_net"] < cover["pnl"]
+    assert cover["pnl_net"] == pytest.approx(result["final_equity"] - initial, abs=0.02)
 
 
 # ---------------------------------------------------------------------------

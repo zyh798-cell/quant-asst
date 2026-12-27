@@ -200,11 +200,14 @@ def _metrics_table(backtest: dict, lang: str) -> str:
         (t("html.metric.out_sample_start", lang), str(backtest.get("out_sample_start", "N/A"))),
     ]
     trs = "\n".join(f"<tr><td>{k}</td><td>{html.escape(str(v))}</td></tr>" for k, v in rows)
+    note = ""
+    if ov.get("gross_total_return") is not None:
+        note = f'<p class="note">{_esc(t("html.metric.gross_note", lang))}</p>'
     return (
         '<table class="metrics"><thead><tr>'
         f'<th>{t("html.metrics_col.name", lang)}</th>'
         f'<th>{t("html.metrics_col.value", lang)}</th></tr></thead>'
-        f"<tbody>{trs}</tbody></table>"
+        f"<tbody>{trs}</tbody></table>{note}"
     )
 
 

@@ -134,7 +134,11 @@ class BacktestMetrics(StrictModel):
         default=None, description="净收益率（与 total_return 同值，显式命名以区分毛口径）"
     )
     gross_total_return: float | None = Field(
-        default=None, description="毛收益率（不含佣金/印花税/过户费/滑点），无法计算时为 null"
+        default=None,
+        description=(
+            "毛收益率（同成交序列回补成本的反事实口径，非零费率重新撮合的结果），"
+            "无法计算时为 null"
+        ),
     )
     total_cost: float = Field(default=0.0, description="该区间交易成本合计（佣金+印花税+过户费+滑点）")
     annual_return: float | None = Field(default=None, description="年化收益率（按自然日推算）")
@@ -176,7 +180,12 @@ class BacktestResult(StrictModel):
     )
     trades: list[dict] = Field(
         default_factory=list,
-        description="成交明细：date/side/price/shares/amount/pnl，由回测引擎产出（可选）",
+        description=(
+            "成交明细：date/side/shares/price_raw/price/amount/cost/commission/"
+            "stamp_tax/transfer_fee/slippage_cost/pnl/pnl_net/position_after，"
+            "由回测引擎产出（可选）。pnl 为毛盈亏（仅价格口径，滑点已含在 price 内），"
+            "pnl_net 为净盈亏（已扣买卖双边 explicit 费用），胜率等指标使用 pnl_net"
+        ),
     )
 
 

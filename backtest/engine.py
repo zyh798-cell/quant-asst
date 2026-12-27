@@ -117,10 +117,13 @@ def run_event_backtest(
     # ---- 逐日事件循环 ----
     cash = float(initial_capital)
     shares = 0.0            # 净持仓（负值为空头）
-    avg_cost = 0.0          # 持仓平均成本（按当前方向维护）
+    avg_cost = 0.0          # 持仓平均成本（仅价格口径，用于毛盈亏 pnl）
+    avg_cost_net = 0.0      # 持仓平均成本（含买入 explicit 费用，用于净盈亏 pnl_net）
     last_buy_date: str | None = None  # T+1 防御检查用
     nav_list: list[float] = []
-    gross_nav_list: list[float] = []   # 毛净值口径：nav + 累计成本（含滑点），同成交序列反事实
+    # 毛净值口径：nav + 累计成本。注意这是「同一成交序列回补成本」的反事实口径，
+    # 不是零费率重新撮合的结果（费率会改变可买数量、整手取整与再平衡）。
+    gross_nav_list: list[float] = []
     cum_cost_list: list[float] = []    # 与 nav 对齐的累计成本
     trades: list[dict] = []
     total_cost = 0.0                    # 佣金 + 印花税 + 过户费 + 滑点（与 schema 描述一致）
@@ -138,8 +141,14 @@ def run_event_backtest(
         现金口径：
             买入  cash -= 成交额 + 佣金 + 买入印花税 + 过户费
             卖出  cash += 成交额 − 佣金 − 卖出印花税 − 过户费
+
+        盈亏口径（两条并行维护的持仓成本基准）：
+            pnl     毛盈亏 —— 仅用价格基准 ``avg_cost``（滑点已含在 price_eff 内）；
+            pnl_net 净盈亏 —— 用含买入 explicit 费用的基准 ``avg_cost_net``，
+                    卖出/平空时再扣本次卖出的 explicit 费用。
+            开仓笔（加多 / 开空）两列均为 0，费用资本化进基准，由平仓笔实现。
         """
-        nonlocal cash, shares, avg_cost, last_buy_date, total_cost
+        nonlocal cash, shares, avg_cost, avg_cost_net, last_buy_date, total_cost
         nonlocal total_commission, total_stamp, total_transfer, total_slippage
         o = opens[i]
         date_str = dates[i].strftime("%Y-%m-%d")
@@ -151,8 +160,11 @@ def run_event_backtest(
             qty = delta if unit == 0 else math.floor(delta / unit) * unit
             if qty <= 0:
                 return
-            # 现金约束：可负担数量须覆盖成交价 + 费率 + 单笔最低佣金，
-            # 否则「万 2.5 + 最低 5 元」口径下小资金买入会现金穿仓。
+            # 现金约束（刻意保守的近似）：
+            #   比例分支  cash / (price_eff × (1 + 费率合计))
+            #   最低佣金分支 (cash − min_commission) / (price_eff × (1 + 费率合计))
+            #   取两者较小值，保证无论佣金走比例还是走下限，成交后现金都不会透支；
+            #   代价是最坏情况下会少买不足一个取整单位（零股）的金额，属可接受偏差。
             ratio = 1.0 + rules.commission_rate + rules.transfer_fee_rate + rules.stamp_tax_rate_buy
             affordable = cash / (price_eff * ratio)
             if rules.min_commission > 0:
@@ -177,13 +189,17 @@ def run_event_backtest(
             total_stamp += stamp_tax
             total_transfer += transfer
             total_slippage += slippage_cost
-            if shares < 0:  # 平空：已实现盈亏 = (开空均价 - 平空价) × 数量
+            if shares < 0:  # 平空：毛 = (开空均价 − 平空价) × 数量；净再扣本次买入费用
                 pnl = (avg_cost - price_eff) * qty
+                pnl_net = avg_cost_net * qty - (price_eff * qty + fee)
                 new_shares = shares + qty
-                avg_cost = 0.0 if new_shares == 0 else avg_cost
-            else:           # 加多
+                if new_shares == 0:
+                    avg_cost = avg_cost_net = 0.0
+            else:           # 加多：费用资本化进两条基准，开仓笔盈亏记 0
                 pnl = 0.0
+                pnl_net = 0.0
                 avg_cost = (avg_cost * shares + amount) / (shares + qty)
+                avg_cost_net = (avg_cost_net * shares + amount + fee) / (shares + qty)
                 last_buy_date = date_str  # T+1：记录买入日
             shares += qty
             trades.append({
@@ -192,7 +208,7 @@ def run_event_backtest(
                 "amount": round(amount, 2), "cost": round(fee, 2),
                 "commission": round(commission, 2), "stamp_tax": round(stamp_tax, 2),
                 "transfer_fee": round(transfer, 2), "slippage_cost": round(slippage_cost, 2),
-                "pnl": round(pnl, 2),
+                "pnl": round(pnl, 2), "pnl_net": round(pnl_net, 2),
                 "position_after": shares,
             })
         else:
@@ -220,13 +236,17 @@ def run_event_backtest(
             total_stamp += stamp_tax
             total_transfer += transfer
             total_slippage += slippage_cost
-            if shares > 0:  # 卖出多头：已实现盈亏 = (卖价 - 持仓均价) × 数量
+            if shares > 0:  # 卖出多头：毛 = (卖价 − 价格均价) × 数量；净再扣本次卖出费用
                 pnl = (price_eff - avg_cost) * qty
+                pnl_net = (price_eff * qty - fee) - avg_cost_net * qty
                 new_shares = shares - qty
-                avg_cost = 0.0 if new_shares == 0 else avg_cost
-            else:           # 开空/加空
+                if new_shares == 0:
+                    avg_cost = avg_cost_net = 0.0
+            else:           # 开空/加空：费用从卖出收入中扣除后资本化进两条基准
                 pnl = 0.0
+                pnl_net = 0.0
                 avg_cost = (avg_cost * (-shares) + amount) / ((-shares) + qty)
+                avg_cost_net = (avg_cost_net * (-shares) + amount - fee) / ((-shares) + qty)
             shares -= qty
             trades.append({
                 "date": date_str, "side": "sell", "shares": qty,
@@ -234,7 +254,7 @@ def run_event_backtest(
                 "amount": round(amount, 2), "cost": round(fee, 2),
                 "commission": round(commission, 2), "stamp_tax": round(stamp_tax, 2),
                 "transfer_fee": round(transfer, 2), "slippage_cost": round(slippage_cost, 2),
-                "pnl": round(pnl, 2),
+                "pnl": round(pnl, 2), "pnl_net": round(pnl_net, 2),
                 "position_after": shares,
             })
 
@@ -309,17 +329,18 @@ def run_event_backtest(
     cost_in = float(cum_cost.iloc[split_idx - 1])
     cost_out = float(cum_cost.iloc[-1] - cum_cost.iloc[split_idx - 1])
 
-    # 胜率以「卖出/平仓」笔为样本（买入开仓笔的 pnl 恒为 0，不参与统计）；
+    # 胜率以「卖出/平仓」笔为样本（买入开仓笔的 pnl_net 恒为 0，不参与统计）；
+    # 口径为**净**：pnl_net 已扣买卖双边 explicit 费用，滑点已含在成交价内。
     # n_trades 则统计全部成交（买+卖），避免买入持有到末期被误报为零成交。
     sell_trades = [t for t in trades if t["side"] == "sell"]
-    pnl_in = [t["pnl"] for t in sell_trades if t["date"] < out_sample_start]
-    pnl_out = [t["pnl"] for t in sell_trades if t["date"] >= out_sample_start]
+    pnl_in = [t["pnl_net"] for t in sell_trades if t["date"] < out_sample_start]
+    pnl_out = [t["pnl_net"] for t in sell_trades if t["date"] >= out_sample_start]
     n_trades_in = sum(1 for t in trades if t["date"] < out_sample_start)
     n_trades_out = len(trades) - n_trades_in
 
     metrics = {
         "overall": compute_metrics(
-            nav, [t["pnl"] for t in sell_trades], periods_per_year, n_trades=len(trades),
+            nav, [t["pnl_net"] for t in sell_trades], periods_per_year, n_trades=len(trades),
             gross_nav=gross_nav, period_cost=float(cum_cost.iloc[-1]),
         ),
         "in_sample": compute_metrics(

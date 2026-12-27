@@ -67,19 +67,23 @@ def compute_metrics(
 
     Args:
         nav: 净值序列（**净口径**：已扣佣金/印花税/过户费/滑点）。
-        trades_pnl: **平仓（卖出）笔**的已实现盈亏，用于胜率统计。
+        trades_pnl: **平仓（卖出）笔**的已实现**净**盈亏（``trades[].pnl_net``），
+            用于胜率统计；滑点已含在成交价内，explicit 费用已在 pnl_net 中扣除。
         periods_per_year: 年化因子。
         n_trades: 成交总笔数（买+卖）；缺省回退为 ``len(trades_pnl)``。
             显式传入是为了让 ``n_trades`` 表示「成交笔数」而非「平仓笔数」——
             买入后持有到区间结束的策略不应被误报为零成交。
-        gross_nav: 毛净值序列（与 ``nav`` 同成交序列、不含交易成本）；缺省 None
-            表示无法计算毛口径（此时 ``gross_total_return`` 为 None）。
+        gross_nav: 毛净值序列；缺省 None 表示无法计算毛口径（``gross_total_return``
+            为 None）。
+            ⚠️ 口径边界：``gross_nav`` = 净净值 + 累计成本，是「**同一成交序列回补
+            成本**」的反事实口径，**不是**零费率重新撮合的结果——费率会改变可买
+            数量、整手取整与再平衡节奏，因此它不能解读为「若不收费真实能赚多少」。
         period_cost: 该区间内发生的成本合计（佣金 + 印花税 + 过户费 + 滑点）。
 
     Returns:
         ``total_return`` / ``net_total_return`` 为净口径（两者同值，净收益率显式命名），
-        ``gross_total_return`` 为毛口径，``total_cost`` 为该区间成本合计。
-        净口径字段语义与历史版本完全一致，未被替换。
+        ``gross_total_return`` 为毛口径（同成交序列回补成本的反事实，非零费率重跑），
+        ``total_cost`` 为该区间成本合计。净口径字段语义与历史版本完全一致，未被替换。
     """
     net_return = total_return(nav)
     return {

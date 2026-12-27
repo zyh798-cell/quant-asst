@@ -40,10 +40,20 @@ suspended/limit_up/limit_down``，其中 ``limit_up/limit_down`` 为 None 表示
 
 from __future__ import annotations
 
+import os
+import warnings
 from dataclasses import asdict, dataclass, fields, replace
 from typing import Any
 
 from core.markets import Market
+
+#: 旧版成本环境变量（已弃用，仅用于兼容映射到 legacy_bundled 预设）
+LEGACY_COST_ENV = "QUANT_ASST_TRADE_COST_RATE"
+#: 现行成本预设环境变量（显式指定预设名）
+COST_PRESET_ENV = "QUANT_ASST_COST_PRESET"
+
+#: 进程内只告警一次（避免逐日/逐组合调用刷屏）
+_legacy_env_warned = False
 
 #: 旧版 MarketRules 字段名 → 现行分项字段名（load 时迁移，兼容历史 result/spec）
 _LEGACY_KEY_MAP: dict[str, str] = {
@@ -180,6 +190,50 @@ def get_cost_preset(name: str) -> dict[str, float]:
     return dict(COST_PRESETS[name])
 
 
+def resolve_cost_preset_from_env(market: Market | str) -> str | None:
+    """按环境变量解析成本预设名（Step T1.1 旧变量兼容）。
+
+    优先级与映射规则：
+    1. ``QUANT_ASST_COST_PRESET`` 显式指定 → 直接使用（未知名称 fail-closed 报错）；
+    2. 仅设置旧变量 ``QUANT_ASST_TRADE_COST_RATE`` 且市场为 A 股 → 自动选用
+       ``legacy_bundled``，并输出一次 DeprecationWarning（旧变量未来移除，
+       建议改用预设或 MarketRules 分项字段）；
+    3. 都没有 → 返回 None，用市场默认预设。
+
+    注意：本函数**只读**环境变量，绝不写入或改写 ``.env``。旧变量历史上并未参与
+    撮合（引擎一直读 MarketRules），因此这里只做兼容映射，不改变其他市场的默认行为。
+    """
+    key = market.value if isinstance(market, Market) else market
+
+    explicit = (os.environ.get(COST_PRESET_ENV) or "").strip()
+    if explicit:
+        if explicit not in COST_PRESETS:
+            raise ValueError(
+                f"未知成本预设：{explicit!r}（环境变量 {COST_PRESET_ENV}），"
+                f"支持：{sorted(COST_PRESETS)}"
+            )
+        return explicit
+
+    if (os.environ.get(LEGACY_COST_ENV) or "").strip() and key == Market.CN_STOCK.value:
+        global _legacy_env_warned
+        if not _legacy_env_warned:
+            warnings.warn(
+                (
+                    f"环境变量 {LEGACY_COST_ENV} 已弃用：检测到旧成本变量，"
+                    "已自动切换到 legacy_bundled 成本预设（历史打包口径，约双边 0.15% + 10bps）。"
+                    "该变量将在未来版本移除；请改用 "
+                    f"{COST_PRESET_ENV}=cn_a_share_2026 或直接配置 MarketRules 分项字段"
+                    "（commission_rate / min_commission / stamp_tax_rate / "
+                    "transfer_fee_rate / slippage_bps）。"
+                ),
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            _legacy_env_warned = True
+        return "legacy_bundled"
+    return None
+
+
 # ---- 各市场默认规则 ----
 
 #: A股 —— 2026 默认假设（佣金万 2.5 + 最低 5 元、印花税仅卖出 0.05%、过户费双边、滑点 5bps）
@@ -259,8 +313,15 @@ DEFAULT_RULES: dict[Market, MarketRules] = {
 
 
 def get_rules(market: Market | str) -> MarketRules:
-    """取某市场默认规则（str Enum 的 hash 与其 value 一致，字符串键可直接查询）。"""
+    """取某市场默认规则（str Enum 的 hash 与其 value 一致，字符串键可直接查询）。
+
+    成本预设按 :func:`resolve_cost_preset_from_env` 解析：显式
+    ``QUANT_ASST_COST_PRESET`` 优先，其次旧变量 ``QUANT_ASST_TRADE_COST_RATE``
+    （仅 A 股，自动映射到 legacy_bundled 并告警一次）。
+    """
     key = market.value if isinstance(market, Market) else market
     if key not in DEFAULT_RULES:
         raise ValueError(f"未知市场：{key!r}，支持：{[m.value for m in DEFAULT_RULES]}")
-    return DEFAULT_RULES[key]
+    rules = DEFAULT_RULES[key]
+    preset = resolve_cost_preset_from_env(key)
+    return rules if preset is None else rules.with_cost_preset(preset)
