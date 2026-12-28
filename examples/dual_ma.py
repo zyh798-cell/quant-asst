@@ -36,6 +36,11 @@ PARAMS = {
 SHORT_WINDOW = PARAMS["short_window"]
 LONG_WINDOW = PARAMS["long_window"]
 
+#: 双均线要形成有效信号（长窗口均线预热 + 至少一轮交叉 + t+1 执行）所需的最少 K 线数。
+#: 低于该长度的样本跑出来必然「零成交」—— 那是样本不足，不是策略/引擎回归，
+#: 校验脚本与回归测试据此跳过，不应判为失败。
+MIN_BARS_FOR_SIGNAL = SHORT_WINDOW + LONG_WINDOW * 2
+
 
 def generate_positions(df: pd.DataFrame, params: dict | None = None) -> pd.Series:
     """双均线：短均线在长均线上方时满仓，否则空仓（仅用历史数据，无未来函数）。

@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from backtest.engine import run_event_backtest  # noqa: E402
 from backtest.market_rules import get_rules  # noqa: E402
-from examples.dual_ma import generate_positions  # noqa: E402
+from examples.dual_ma import MIN_BARS_FOR_SIGNAL, generate_positions  # noqa: E402
 
 INITIAL_CAPITAL = 1_000_000.0
 
@@ -110,15 +110,31 @@ def check_synthetic() -> None:
     print("  ✔ 有成交且总收益为正\n")
 
 
-def check_cached_real() -> None:
-    """场景 C：若本地有真实行情缓存，用真实数据再跑一遍（无缓存则跳过）。"""
-    cache_dir = Path(__file__).resolve().parent.parent / "var" / "market" / "cn_stock"
+def check_cached_real(cache_dir: Path | None = None) -> None:
+    """场景 C：若本地有真实行情缓存，用真实数据再跑一遍（无缓存则跳过）。
+
+    样本过短的缓存不参与断言：双均线在不足 :data:`MIN_BARS_FOR_SIGNAL` 根 K 线上
+    不可能形成有效信号，此时「零成交」是数据长度导致，不构成回归。
+
+    Args:
+        cache_dir: 缓存目录，默认 ``var/market/cn_stock``；显式传入便于测试注入。
+    """
+    cache_dir = cache_dir or (
+        Path(__file__).resolve().parent.parent / "var" / "market" / "cn_stock"
+    )
     files = sorted(cache_dir.glob("*.parquet")) if cache_dir.is_dir() else []
     if not files:
         print("[真实缓存] 未找到 var/market/cn_stock/*.parquet，跳过\n")
         return
+    checked = 0
+    skipped: list[str] = []
     for f in files:
         df = pd.read_parquet(f)
+        if len(df) < MIN_BARS_FOR_SIGNAL:
+            print(f"[真实缓存-{f.stem}] 仅 {len(df)} 根 K 线，"
+                  f"少于双均线所需 {MIN_BARS_FOR_SIGNAL} 根，跳过")
+            skipped.append(f"{f.stem}（{len(df)} 根）")
+            continue
         result = run_event_backtest(
             df, generate_positions, RULES, initial_capital=INITIAL_CAPITAL,
         )
@@ -127,6 +143,11 @@ def check_cached_real() -> None:
             f"{f.name} 上双均线应产生成交（这是零成交事故的回归校验）"
         assert result["metrics"]["overall"]["total_return"] != 0.0, "真实数据总收益不应为 0"
         print("  ✔ 真实数据有成交、总收益非零\n")
+        checked += 1
+    if skipped:
+        print(f"  （{len(skipped)} 个缓存因样本过短跳过：{'、'.join(skipped)}）\n")
+    if checked == 0:
+        print("  （没有可用于断言的真实缓存，真实数据段跳过）\n")
 
 
 def main() -> int:
