@@ -17,6 +17,7 @@ import json
 from typing import Any
 
 from core.i18n import (
+    MESSAGE_KEYS,
     format_message,
     normalize_report_language,
     risk_label,
@@ -211,6 +212,93 @@ def _metrics_table(backtest: dict, lang: str) -> str:
     )
 
 
+#: 引擎给出的稳定拒单原因枚举（与 backtest.engine.REJECT_REASONS 保持一致）
+_REJECT_REASONS: tuple[str, ...] = (
+    "suspended",
+    "missing_open",
+    "limit_up_blocked",
+    "limit_down_blocked",
+    "t_plus_1",
+    "below_lot_size",
+    "insufficient_cash",
+    "sell_exceeds_position",
+    "other",
+)
+
+
+def _reject_reason_label(code: str, lang: str) -> str:
+    """拒单原因展示标签（未知枚举原样返回，便于未来扩展不破坏渲染）。"""
+    key = f"html.rejections.reason.{code}"
+    if key in MESSAGE_KEYS:
+        return t(key, lang)
+    return str(code)
+
+
+def _fmt_shares(v: Any) -> str:
+    """申请数量展示：整数股不带小数，小数（允许小数单位的市场）保留 4 位。"""
+    try:
+        value = float(v)
+    except (TypeError, ValueError):
+        return "N/A" if v is None else str(v)
+    if abs(value - round(value)) < 1e-6:
+        return f"{value:,.0f}"
+    return f"{value:,.4f}"
+
+
+def _reject_detail_text(detail: dict) -> str:
+    """拒单细节扁平化为 ``k=v`` 文本（字段名为技术口径，不做翻译）。"""
+    if not isinstance(detail, dict) or not detail:
+        return "—"
+    return ", ".join(f"{k}={v}" for k, v in detail.items())
+
+
+def _rejections_section(backtest: dict, lang: str) -> str:
+    """未成交/拒单原因区块（Step T2）。
+
+    纯可观测性：只解释「为什么没成交」。无记录时返回空串——不渲染标题、
+    不占位，保证既有报告快照（零拒单场景）逐字不变。
+    """
+    rows = backtest.get("rejected_orders") or []
+    if not rows:
+        return ""
+    body = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        side = str(row.get("side", ""))
+        side_key = f"html.rejections.side.{side}"
+        side_label = t(side_key, lang) if side_key in MESSAGE_KEYS else side
+        body.append(
+            "<tr>"
+            f"<td>{_esc(str(row.get('date', '')))}</td>"
+            f"<td>{_esc(side_label)}</td>"
+            f"<td>{_esc(_fmt_shares(row.get('requested_shares')))}</td>"
+            f"<td>{_esc(_reject_reason_label(str(row.get('reason', 'other')), lang))}</td>"
+            f"<td>{_esc(_reject_detail_text(row.get('detail') or {}))}</td>"
+            "</tr>"
+        )
+    if not body:
+        return ""
+    reasons = ", ".join(
+        _reject_reason_label(code, lang)
+        for code in _REJECT_REASONS
+        if any((r or {}).get("reason") == code for r in rows if isinstance(r, dict))
+    )
+    summary = format_message("html.rejections.summary", lang, count=len(body), reasons=reasons)
+    return (
+        f"<h2>{t('html.rejections_title', lang)}</h2>"
+        f'<p class="note">{_esc(t("html.rejections_note", lang))}</p>'
+        f"<p>{_esc(summary)}</p>"
+        '<table class="metrics rejections"><thead><tr>'
+        f'<th>{t("html.rejections_col.date", lang)}</th>'
+        f'<th>{t("html.rejections_col.side", lang)}</th>'
+        f'<th>{t("html.rejections_col.requested", lang)}</th>'
+        f'<th>{t("html.rejections_col.reason", lang)}</th>'
+        f'<th>{t("html.rejections_col.detail", lang)}</th>'
+        f"</tr></thead><tbody>{''.join(body)}</tbody></table>"
+    )
+
+
 def _list_section(title: str, items: list[str] | None, empty_text: str) -> str:
     lis = "".join(f"<li>{_esc(x)}</li>" for x in (items or []))
     return f'<h3>{_esc(title)}</h3><ul>{lis or f"<li>{empty_text}</li>"}</ul>'
@@ -323,6 +411,8 @@ def render_final_html(
 
     metrics_panel = _metrics_table(backtest, lang) if backtest \
         else f"<p>{t('html.empty.backtest', lang)}</p>"
+    # 未成交/拒单原因（Step T2）：零拒单时整块为空串，不破坏既有报告快照
+    rejections_html = _rejections_section(backtest or {}, lang)
     text_panel = _text_panel([
         (t("html.panel.debate", lang), debate_summary or t("html.empty.debate", lang)),
         (t("html.panel.audit", lang), audit_summary),
@@ -367,6 +457,8 @@ def render_final_html(
   .metrics {{ border-collapse:collapse; width:100%; max-width:560px; font-size:13px; }}
   .metrics th, .metrics td {{ border:1px solid var(--border); padding:6px 10px; text-align:left; }}
   .metrics th {{ background:var(--bg); }}
+  /* 拒单表列多，放开 560px 上限（其余沿用 .metrics 边框样式） */
+  .rejections {{ max-width:100%; font-size:12px; }}
   .chart {{ margin:16px 0; }}
   .panel {{ background:var(--bg); border:1px solid var(--border); border-radius:4px;
             padding:10px 14px; margin:10px 0; }}
@@ -384,6 +476,7 @@ def render_final_html(
 {constraints_html}
 <h2>{t('html.metrics_title', lang)}</h2>
 {metrics_panel}
+{rejections_html}
 <h2>{t('html.charts_title', lang)}</h2>
 {chart_slots if chart_slots else f"<p>{t('html.empty.charts', lang)}</p>"}
 <h2>{t('html.summary_title', lang)}</h2>

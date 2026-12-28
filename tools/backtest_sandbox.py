@@ -134,7 +134,8 @@ class BacktestOutput(BaseModel):
     sandbox: SandboxResult = Field(description="沙箱执行信息（退出码/耗时/警告）")
     sandbox_mode: str = Field(description="沙箱模式：docker | local")
     details: dict = Field(
-        default_factory=dict, description="明细：equity_curve（净值曲线）/ trades（成交列表）"
+        default_factory=dict,
+        description="明细：equity_curve（净值曲线）/ trades（成交列表）/ rejected_orders（未成交记录）",
     )
 
 
@@ -241,8 +242,8 @@ def run_backtest_in_sandbox(
         metrics = payload.pop("metrics", {})
         for key in ("overall", "in_sample", "out_sample"):
             payload[key] = metrics[key]
-        # 大体积明细（净值曲线/成交明细）不进 schema，从 payload 提取后随 details 返回
-        for name in ("equity_curve", "trades"):
+        # 大体积明细（净值曲线/成交明细/未成交记录）不进 schema，从 payload 提取后随 details 返回
+        for name in ("equity_curve", "trades", "rejected_orders"):
             detail = payload.pop(name, None)
             if detail is not None:
                 details[name] = detail
@@ -254,6 +255,8 @@ def run_backtest_in_sandbox(
         # 供 HTML 可视化报告与回测链路共享同一份数据（不改变既有字段语义）。
         payload.setdefault("equity_curve", details.get("equity_curve", {}))
         payload.setdefault("trades", details.get("trades", []))
+        # Step T2：拒单记录同样回填，报告可直接读取（缺省空列表）
+        payload.setdefault("rejected_orders", details.get("rejected_orders", []))
         backtest = BacktestResult.model_validate(payload)
     except Exception as exc:  # noqa: BLE001 —— 校验失败统一转为明确异常
         raise SandboxExecutionError(f"回测结果未通过 BacktestResult schema 校验：{exc}") from exc

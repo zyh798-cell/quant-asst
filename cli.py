@@ -727,6 +727,54 @@ def _print_backtest_result(result, run_id: str) -> None:
     console.print(table)
     console.print(f"生效规则：[dim]{result.rules}[/dim]")
 
+    # 未成交/拒单原因（Step T2）：按日期汇总，避免长区间刷屏
+    _print_rejected_orders(result)
+
+
+#: CLI 拒单明细最多展示的交易日数（超出部分用一行计数说明）
+_REJECT_PRINT_LIMIT = 8
+
+
+def _reject_reason_label(code: str) -> str:
+    """拒单原因中文标签（复用报告 i18n，未知枚举原样返回）。"""
+    from core.i18n import MESSAGE_KEYS, t
+
+    key = f"html.rejections.reason.{code}"
+    return t(key, "zh") if key in MESSAGE_KEYS else code
+
+
+def _print_rejected_orders(result) -> None:
+    """打印未成交/拒单记录（纯诊断：不影响已落盘的任何数字）。
+
+    展示策略：按日期分组，逐组给出日期 + 原因 + 方向 + 数量；条数超过
+    :data:`_REJECT_PRINT_LIMIT` 时只列前若干条，其余用一行计数说明。
+    无拒单时整段不打印（保持既有 CLI 输出不变）。
+    """
+    rows = getattr(result, "rejected_orders", None) or []
+    if not rows:
+        return
+    by_date: dict[str, list[dict]] = {}
+    for row in rows:
+        if isinstance(row, dict):
+            by_date.setdefault(str(row.get("date", "?")), []).append(row)
+    console.print(
+        f"\n[bold yellow]未成交/拒单原因[/bold yellow]（共 {len(rows)} 条，"
+        "持续状态仅记首日；不影响净值与持仓）"
+    )
+    shown = 0
+    for date in list(by_date)[:_REJECT_PRINT_LIMIT]:
+        parts = []
+        for row in by_date[date]:
+            reason = _reject_reason_label(str(row.get("reason", "other")))
+            side = "买入" if row.get("side") == "buy" else "卖出"
+            qty = row.get("requested_shares", 0)
+            parts.append(f"{reason}（{side} {qty:,.0f} 股）")
+        console.print(f"  {date}：{'；'.join(parts)}")
+        shown += 1
+    remaining = len(by_date) - shown
+    if remaining > 0:
+        console.print(f"  ……另有 {remaining} 个交易日存在拒单，明细见报告")
+
 
 @app.command()
 def doctor() -> None:

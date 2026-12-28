@@ -42,6 +42,25 @@ PositionFn = Callable[[pd.DataFrame], pd.Series]
 #: 再平衡容差：目标占比与当前占比差异低于该阈值时不交易（贴近实盘的 rebalance band）
 REBALANCE_TOL = 0.01
 
+#: 拒单原因稳定枚举（Step T2）：对外契约，新增原因只能追加，不得改语义或改名。
+REJECT_REASONS: tuple[str, ...] = (
+    "suspended",             # 当日停牌，禁止成交
+    "missing_open",          # 当日开盘价缺失，无法撮合
+    "limit_up_blocked",      # 开盘价触及涨停，买不进
+    "limit_down_blocked",    # 开盘价触及跌停，卖不出
+    "t_plus_1",              # 当日买入，当日不可卖出
+    "below_lot_size",        # 整手取整后目标为 0（不足一个交易单位）
+    "insufficient_cash",     # 现金不足：可买数量为 0，或兜底校验不通过
+    "sell_exceeds_position", # 非做空市场要求卖出超过持仓（含做空意图被压平）
+    "other",                 # 兜底：未来新增约束在归类明确前使用
+)
+
+#: 持续性拒单原因：同一（方向, 原因）连续多日重复时只记首日，避免长区间刷屏。
+#: 某日该状态未再触发即视为解除，去重基线随之复位（下次出现会重新记录）。
+_STICKY_REJECT_REASONS: frozenset[str] = frozenset({
+    "below_lot_size", "insufficient_cash", "sell_exceeds_position",
+})
+
 
 def _align_target(raw: object, df: pd.DataFrame) -> pd.Series:
     """把策略输出按**行序**对齐到 ``df.date``（返回索引类型无关）。
@@ -88,8 +107,10 @@ def run_event_backtest(
         periods_per_year: 年化因子（常规市场 252，加密货币 365）。
 
     Returns:
-        含 equity_curve / trades / metrics / out_sample_start / signal_nonzero_days
-        的字典（纯 JSON 可序列化，宿主侧再经 BacktestResult schema 校验）。
+        含 equity_curve / trades / rejected_orders / metrics / out_sample_start /
+        signal_nonzero_days 的字典（纯 JSON 可序列化，宿主侧再经 BacktestResult
+        schema 校验）。``rejected_orders`` 为未成交意图的结构化记录（Step T2），
+        仅用于解释「为什么没成交」，不参与撮合与记账。
 
     Raises:
         ValueError: 数据行数不足或策略输出与日历不对齐。
@@ -101,6 +122,7 @@ def run_event_backtest(
 
     # ---- 策略信号：t 日收盘后确定，t+1 执行 ----
     target = _align_target(position_fn(df), df)
+    raw_target = target.copy()  # 裁剪前信号（仅用于拒单诊断：做空意图被压平，不参与撮合）
     max_leverage = 1.0 / rules.margin_rate if rules.margin_rate > 0 else 1.0
     target = target.clip(-max_leverage, max_leverage)
     if not rules.allow_short:
@@ -128,8 +150,36 @@ def run_event_backtest(
     gross_nav_list: list[float] = []
     cum_cost_list: list[float] = []    # 与 nav 对齐的累计成本
     trades: list[dict] = []
+    # 拒单/未成交记录（Step T2）：只做可观测性，不参与任何撮合与记账。
+    # 语义：交易意图存在，但因交易制度或资金约束**最终成交量为 0**（或被截断到 0）。
+    # 被截断后仍有部分成交的不记（避免噪声）；再平衡容差未触发也不记（策略主动不交易）。
+    rejected_orders: list[dict] = []
+    # 持续性拒单去重：同一 (side, reason) 状态连续多日只记首日，状态解除后重新记录。
+    prev_sticky: set[tuple[str, str]] = set()  # 上一交易日**触发过**的键
+    seen_sticky: set[tuple[str, str]] = set()  # 本交易日触发过的键（含被去重跳过的）
     total_cost = 0.0                    # 佣金 + 印花税 + 过户费 + 滑点（与 schema 描述一致）
     total_commission = total_stamp = total_transfer = total_slippage = 0.0
+
+    def _reject(i: int, side: str, requested: float, reason: str,
+                detail: dict | None = None) -> None:
+        """追加一条拒单记录（纯诊断：不写现金、不改持仓、不影响净值）。
+
+        reason 为稳定英文枚举，见模块常量 :data:`REJECT_REASONS`；
+        requested_shares 取意图数量的绝对值，方向由 side 表达。
+        持续性原因（见 :data:`_STICKY_REJECT_REASONS`）在状态连续未解除时只记首日。
+        """
+        key = (side, reason)
+        if reason in _STICKY_REJECT_REASONS:
+            seen_sticky.add(key)  # 先标记"今日确实触发过"，再按昨日基线判定是否记录
+            if key in prev_sticky:
+                return
+        rejected_orders.append({
+            "date": dates[i].strftime("%Y-%m-%d"),
+            "side": side,
+            "requested_shares": round(abs(float(requested)), 6),
+            "reason": reason,
+            "detail": detail or {},
+        })
 
     def _execute(delta: float, i: int) -> None:
         """按方向执行一笔成交（含分项成本 / 滑点 / 涨跌停 / T+1 检查）。
@@ -150,9 +200,15 @@ def run_event_backtest(
             pnl_net 净盈亏   —— 用含买入 explicit 费用的基准 ``avg_cost_net``，
                     卖出/平空时再扣本次卖出的 explicit 费用，即真正到手口径；
             开仓笔（加多 / 开空）两列均为 0，费用资本化进基准，由平仓笔实现。
+
+        拒单记录（Step T2）：本函数内所有「意图存在但成交量为 0」的 return 分支
+        都会调用 :func:`_reject` 落一条记录；截断后仍有成交的不记。
         """
         nonlocal cash, shares, avg_cost, avg_cost_net, last_buy_date, total_cost
         nonlocal total_commission, total_stamp, total_transfer, total_slippage
+        if abs(delta) < 1e-9:
+            # 零意图（如方向翻转拆单时第二腿为 0）：既无成交也不构成拒单
+            return
         o = opens[i]
         date_str = dates[i].strftime("%Y-%m-%d")
         unit = float(rules.min_trade_unit)
@@ -162,6 +218,9 @@ def run_event_backtest(
             price_eff = o * (1 + rules.slippage_rate)
             qty = delta if unit == 0 else math.floor(delta / unit) * unit
             if qty <= 0:
+                # 意图存在但不足一个交易单位（防御分支：正常路径的 delta 已按整手对齐）
+                _reject(i, "buy", delta, "below_lot_size",
+                        {"unit": unit, "price": round(float(o), 6)})
                 return
             # 现金约束（刻意保守的近似）：
             #   比例分支  cash / (price_eff × (1 + 费率合计))
@@ -177,6 +236,10 @@ def run_event_backtest(
                 )
             qty = min(qty, affordable if unit == 0 else math.floor(affordable / unit) * unit)
             if qty <= 0:
+                # 可买数量被现金（含最低佣金预留）压到 0：连一个交易单位都买不起
+                _reject(i, "buy", delta, "insufficient_cash",
+                        {"cash": round(float(cash), 2), "price": round(float(price_eff), 6),
+                         "available_qty": round(max(0.0, float(affordable)), 6)})
                 return
             amount = qty * price_eff
             commission = max(amount * rules.commission_rate, rules.min_commission)
@@ -185,6 +248,9 @@ def run_event_backtest(
             slippage_cost = qty * abs(price_eff - o)
             fee = commission + stamp_tax + transfer
             if amount + fee - cash > 1e-6:  # 兜底：取整/浮点误差导致的最后一笔超出
+                _reject(i, "buy", delta, "insufficient_cash",
+                        {"cash": round(float(cash), 2),
+                         "required": round(float(amount + fee), 2)})
                 return
             cash -= amount + fee
             total_cost += fee + slippage_cost
@@ -217,16 +283,24 @@ def run_event_backtest(
         else:
             # 卖出（多头减仓或空头开仓）：滑点统一按不利方向（卖价下偏）
             if rules.t_plus_1 and last_buy_date == date_str:
-                return  # T+1：当日买入当日禁止卖出（防御性检查）
+                # T+1：当日买入当日禁止卖出（防御性检查，正常日历下不可达）
+                _reject(i, "sell", -delta, "t_plus_1", {"last_buy_date": last_buy_date})
+                return
             price_eff = o * (1 - rules.slippage_rate)
             qty = -delta if unit == 0 else math.floor(-delta / unit) * unit
             if qty <= 0:
+                _reject(i, "sell", -delta, "below_lot_size",
+                        {"unit": unit, "price": round(float(o), 6)})
                 return
-            # 做空权限防御：不允许做空的市场，卖出数量不得超过当前多头持仓
+            # 做空权限防御：不允许做空的市场，卖出数量不得超过当前多头持仓。
+            # 截断后仍有成交属正常（不记拒单）；截断到 0 才记 sell_exceeds_position。
             if not rules.allow_short:
-                qty = min(qty, max(shares, 0.0))
-                if qty <= 0:
+                capped = min(qty, max(shares, 0.0))
+                if capped <= 0:
+                    _reject(i, "sell", -delta, "sell_exceeds_position",
+                            {"position": round(float(shares), 6), "allow_short": False})
                     return
+                qty = capped
             amount = qty * price_eff
             commission = max(amount * rules.commission_rate, rules.min_commission)
             stamp_tax = amount * rules.stamp_tax_rate
@@ -262,9 +336,9 @@ def run_event_backtest(
             })
 
     for i in range(1, len(df)):
-        date = dates[i]
         o = opens[i]
         tgt = float(target.iloc[i - 1])  # 用 t-1 日信号（即 t 日收盘后产出）
+        raw_tgt = float(raw_target.iloc[i - 1])  # 裁剪前信号（仅诊断：做空意图是否被压平）
 
         # 停牌禁止成交；开盘价缺失同样跳过
         tradable = (not suspended[i]) and not math.isnan(o)
@@ -285,6 +359,7 @@ def run_event_backtest(
 
             # 涨跌停约束：触及涨停买不进 / 触及跌停卖不出
             buy_blocked = sell_blocked = False
+            lu = ld = float("nan")
             if rules.has_price_limit:
                 lu, ld = limit_up[i], limit_down[i]
                 if not math.isnan(lu) and o >= lu:
@@ -295,14 +370,46 @@ def run_event_backtest(
             delta = desired_shares - shares
             # 再平衡容差：目标占比变化过小不交易（防满仓持有被价格微动触发无意义调仓）
             rebalance_needed = abs(delta * o) > equity_now * REBALANCE_TOL
+
+            # ---- 拒单可观测性（只读：不影响任何成交与净值）----
+            # 这两个分支在旧实现里是静默的：意图存在，但目标本身被制度压平，
+            # 因此根本不会走进 _execute。连续多日重复只记首日，避免长区间报告刷屏。
+            #
+            # 判定顺序有语义：**先识别「做空被制度禁止」，再判定「整手取整为 0」**。
+            # 非做空市场的负目标已被上面的 clip(lower=0) 压平，若先走整手判定，
+            # 小额负目标（取整后为 0 股）会被误记成 below_lot_size，
+            # 掩盖真实原因（市场根本不允许做空）。
+            if (not rules.allow_short and shares == 0 and raw_tgt < 0
+                    and abs(raw_tgt) > REBALANCE_TOL):
+                # 非做空市场：策略负目标被压平为 0，且当前空仓（无券可卖）
+                _reject(i, "sell", raw_tgt * equity_now / o,
+                        "sell_exceeds_position",
+                        {"position": 0.0, "allow_short": False})
+            elif (unit > 0 and shares == 0 and desired_shares == 0
+                    and abs(raw_shares) * o > equity_now * REBALANCE_TOL
+                    and (raw_shares > 0 or rules.allow_short)):
+                # 整手取整后目标为 0：目标仓位不足一个交易单位。
+                # 仅对「有效买入意图」或「允许做空市场的卖出开仓意图」记；
+                # 已被识别为做空禁止的请求不在此重复归类。
+                _reject(i, "buy" if raw_shares > 0 else "sell", raw_shares,
+                        "below_lot_size",
+                        {"unit": unit, "price": round(float(o), 6),
+                         "target_shares": round(float(raw_shares), 6)})
+
             # 仓位方向翻转时拆两笔：先清仓到 0，再反向建仓。
             # 注意：first 的金额必须用「执行前的旧持仓」计算，且第二笔 = delta - first，
             # 否则第一笔执行会更新 nonlocal shares，导致第二笔金额翻倍（历史 bug）。
             if rebalance_needed:
                 if delta > 0 and buy_blocked:
-                    pass
+                    # 触及涨停买不进：意图存在但当日无法成交
+                    _reject(i, "buy", delta, "limit_up_blocked",
+                            {"limit_price": round(float(lu), 4),
+                             "price": round(float(o), 4)})
                 elif delta < 0 and sell_blocked:
-                    pass
+                    # 触及跌停卖不出：意图存在但当日无法成交
+                    _reject(i, "sell", -delta, "limit_down_blocked",
+                            {"limit_price": round(float(ld), 4),
+                             "price": round(float(o), 4)})
                 elif delta > 0 and shares < 0:
                     old = shares                              # 旧持仓（负值）
                     first = min(-old, delta)                  # 平空部分（正数）
@@ -316,12 +423,38 @@ def run_event_backtest(
                 else:
                     _execute(delta, i)
 
+        else:
+            # 停牌 / 开盘价缺失：当日无成交。仅在存在实质交易意图时记录拒单。
+            # 开盘价缺失时用当日收盘价估计「是否想交易」（仅用于判定意图，不参与撮合）。
+            est = o if not math.isnan(o) else closes[i]
+            if not math.isnan(est) and est > 0:
+                equity_now = cash + shares * est
+                unit = float(rules.min_trade_unit)
+                raw_shares = tgt * equity_now / est
+                if unit > 0:
+                    desired = (
+                        math.floor(raw_shares / unit) * unit if raw_shares >= shares
+                        else math.ceil(raw_shares / unit) * unit
+                    )
+                else:
+                    desired = raw_shares
+                delta = desired - shares
+                if abs(delta * est) > equity_now * REBALANCE_TOL:
+                    _reject(i, "buy" if delta > 0 else "sell", delta,
+                            "suspended" if suspended[i] else "missing_open",
+                            {"price": round(float(est), 6)})
+
         # 逐日记账：停牌/未交易日净值照常记录（持仓以收盘价估值）
         nav_net = cash + shares * closes[i]
         nav_list.append(nav_net)
         cum_cost_list.append(total_cost)
         # 毛净值：把已发生成本加回（成交序列不变的反事实），用于 gross/net 分离
         gross_nav_list.append(nav_net + total_cost)
+
+        # 持续性拒单去重滚动：今日触发过的键作为下一交易日的判定基线，
+        # 未再次触发即视为状态解除（下一次出现会重新记录）。
+        prev_sticky = set(seen_sticky)
+        seen_sticky.clear()
 
     # ---- 样本内/外切分与指标 ----
     nav = pd.Series(nav_list, index=pd.DatetimeIndex(dates[1:]), name="nav")
@@ -389,6 +522,7 @@ def run_event_backtest(
             "gross_nav": [round(float(v), 6) for v in gross_nav.to_numpy()],
         },
         "trades": trades,
+        "rejected_orders": rejected_orders,
         "metrics": metrics,
         "rules": rules.dump(),
     }

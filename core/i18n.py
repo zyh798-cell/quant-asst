@@ -356,6 +356,29 @@ MESSAGES_ZH: Mapping[str, str] = {
     "html.cost.transfer_fee": "过户费",
     "html.cost.slippage": "滑点",
     "html.metric.out_sample_start": "样本外起点",
+    "html.rejections_title": "未成交/拒单原因",
+    "html.rejections_note": (
+        "以下为存在交易意图但被市场制度或资金约束挡住、最终未成交的记录"
+        "（持续状态只记首日）。仅用于解释「为什么没成交」，不影响净值与持仓。"
+        "detail 内为原始诊断字段：limit_price / price / cash / available_qty / unit / position 等。"
+    ),
+    "html.rejections_col.date": "日期",
+    "html.rejections_col.side": "方向",
+    "html.rejections_col.requested": "申请数量",
+    "html.rejections_col.reason": "原因",
+    "html.rejections_col.detail": "细节",
+    "html.rejections.side.buy": "买入",
+    "html.rejections.side.sell": "卖出",
+    "html.rejections.reason.suspended": "停牌",
+    "html.rejections.reason.missing_open": "开盘价缺失",
+    "html.rejections.reason.limit_up_blocked": "涨停买不进",
+    "html.rejections.reason.limit_down_blocked": "跌停卖不出",
+    "html.rejections.reason.t_plus_1": "T+1 限制",
+    "html.rejections.reason.below_lot_size": "不足一手",
+    "html.rejections.reason.insufficient_cash": "资金不足",
+    "html.rejections.reason.sell_exceeds_position": "卖出超过持仓",
+    "html.rejections.reason.other": "其他",
+    "html.rejections.summary": "共 {count} 条未成交记录，涉及原因：{reasons}",
     "html.footer": (
         "数据来源：{note}（AkShare/DuckDB 本地缓存 + 事件驱动回测引擎）。\n"
         "回测约束边界：样本内/外按 70/30 切分；成交按次开盘价撮合并含双边成本与滑点；\n"
@@ -758,6 +781,30 @@ MESSAGES_EN: Mapping[str, str] = {
     "html.cost.transfer_fee": "Transfer fee",
     "html.cost.slippage": "Slippage",
     "html.metric.out_sample_start": "Out-of-sample start",
+    "html.rejections_title": "Unfilled / Rejected Orders",
+    "html.rejections_note": (
+        "Orders that had real trading intent but were blocked by market rules or capital "
+        "constraints, so nothing was filled (continuous states are logged on the first day "
+        "only). Diagnostic only — never affects NAV or positions. detail holds raw fields: "
+        "limit_price / price / cash / available_qty / unit / position, etc."
+    ),
+    "html.rejections_col.date": "Date",
+    "html.rejections_col.side": "Side",
+    "html.rejections_col.requested": "Requested",
+    "html.rejections_col.reason": "Reason",
+    "html.rejections_col.detail": "Detail",
+    "html.rejections.side.buy": "Buy",
+    "html.rejections.side.sell": "Sell",
+    "html.rejections.reason.suspended": "Suspended",
+    "html.rejections.reason.missing_open": "Missing open",
+    "html.rejections.reason.limit_up_blocked": "Limit-up (buy blocked)",
+    "html.rejections.reason.limit_down_blocked": "Limit-down (sell blocked)",
+    "html.rejections.reason.t_plus_1": "T+1 restriction",
+    "html.rejections.reason.below_lot_size": "Below lot size",
+    "html.rejections.reason.insufficient_cash": "Insufficient cash",
+    "html.rejections.reason.sell_exceeds_position": "Sell exceeds position",
+    "html.rejections.reason.other": "Other",
+    "html.rejections.summary": "{count} unfilled orders; reasons: {reasons}",
     "html.footer": (
         "Data source: {note} (AkShare/DuckDB local cache + event-driven backtest engine).\n"
         "Backtest constraint boundaries: 70/30 in-sample/out-of-sample split; fills at next-open "

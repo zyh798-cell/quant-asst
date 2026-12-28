@@ -60,6 +60,17 @@ def _report(name: str, result: dict) -> None:
     print(f"  期末净值        : {result['final_equity']:.2f}")
     print(f"  总收益率        : {m['total_return'] * 100:.2f}%")
     print(f"  最大回撤        : {m['max_drawdown'] * 100:.2f}%")
+    # 未成交/拒单原因（Step T2）：有则按原因汇总，无则不打印
+    rejects = result.get("rejected_orders") or []
+    if rejects:
+        tally: dict[str, int] = {}
+        for row in rejects:
+            tally[row.get("reason", "other")] = tally.get(row.get("reason", "other"), 0) + 1
+        summary = "，".join(f"{k} ×{v}" for k, v in tally.items())
+        print(f"  未成交/拒单     : {len(rejects)} 条（{summary}）")
+        for row in rejects[:3]:
+            print(f"    - {row['date']} {row['side']:>4} {row.get('requested_shares', 0):>8.0f} 股"
+                  f"  原因 {row['reason']}")
     for t in result["trades"][:6]:
         print(f"    - {t['date']} {t['side']:>4} {t['shares']:>8.0f} 股"
               f" @ {t['price']:.2f}  金额 {t['amount']:.2f}")

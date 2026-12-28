@@ -188,6 +188,15 @@ class BacktestResult(StrictModel):
             "胜率等指标使用 pnl_net"
         ),
     )
+    rejected_orders: list[dict] = Field(
+        default_factory=list,
+        description=(
+            "未成交/被拒订单记录（Step T2，纯诊断）：date/side/requested_shares/reason/detail，"
+            "reason 取值 suspended|missing_open|limit_up_blocked|limit_down_blocked|t_plus_1|"
+            "below_lot_size|insufficient_cash|sell_exceeds_position|other，"
+            "由回测引擎产出（可选）；该字段不参与撮合与记账"
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------
